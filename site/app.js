@@ -547,7 +547,7 @@ function overviewRowHtml(group, date, rowspan, medians) {
   const infoIcon = scheduleText
     ? ` <i class="bi bi-info-circle text-muted" title="${escapeHtml(`Schedule: ${scheduleText}`)}"></i>`
     : "";
-  cells.push(`<td>${escapeHtml(workflow.name)}${infoIcon}</td>`);
+  cells.push(`<td class="overview-workflow">${escapeHtml(workflow.name)}${infoIcon}</td>`);
   if (!Array.isArray(run.jobs)) {
     cells.push('<td colspan="3" class="text-center text-muted small">Job details unavailable</td>');
   } else {

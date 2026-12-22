@@ -177,7 +177,17 @@ body {
 }
 
 .overview-table thead th {
-  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.overview-table .overview-workflow {
+  min-width: 5.75rem;
+}
+
+@media (min-width: 1400px) {
+  .overview-table .overview-workflow {
+    white-space: nowrap;
+  }
 }
 
 .overview-table tbody tr[data-run-id] {
@@ -204,6 +214,7 @@ body {
 
 .run-others {
   margin-top: 2px;
+  white-space: normal;
 }
 
 #results-card .card-body {
