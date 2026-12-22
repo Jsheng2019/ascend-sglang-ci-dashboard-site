@@ -21,13 +21,12 @@ const ZONE_LABELS = {
 };
 const RESULTS_ORDER = { failure: 0, cancelled: 1, success: 2, skipped: 3 };
 const SEVERITY = { failure: 5, cancelled: 4, running: 3, success: 2, skipped: 1, unknown: 0 };
-const MATRIX_ICONS = {
-  success: { icon: "bi-check-lg", className: "text-success", label: "Pass" },
-  failure: { icon: "bi-x-lg", className: "text-danger", label: "Fail" },
-  cancelled: { icon: "bi-ban", className: "text-warning", label: "Cancelled" },
-  running: { icon: "bi-hourglass-split", className: "text-primary", label: "Running" },
-  skipped: { icon: "bi-circle", className: "text-secondary", label: "Skipped" },
-  unknown: { icon: "bi-question-circle-fill", className: "text-secondary", label: "Unknown" },
+const MATRIX_SYMBOLS = {
+  success: { symbol: "✓", className: "text-success", label: "Pass" },
+  failure: { symbol: "✗", className: "text-danger fw-bold", label: "Fail" },
+  skipped: { symbol: "○", className: "text-muted", label: "Skipped" },
+  cancelled: { symbol: "⊘", className: "text-warning", label: "Cancelled" },
+  running: { symbol: "⧖", className: "text-info", label: "Running" },
 };
 const STATUS_BADGES = {
   success: { label: "Pass", className: "badge-pass" },
@@ -93,6 +92,11 @@ function dateParts(dateKey) {
   return { main: `${MONTHS[month - 1]} ${day}`, weekday };
 }
 
+function dateCellParts(dateKey) {
+  const [, month, day] = dateKey.split("-");
+  return { main: `${month}/${day}`, weekday: dateParts(dateKey).weekday };
+}
+
 function formatDuration(seconds) {
   if (typeof seconds !== "number" || Number.isNaN(seconds)) return "—";
   const total = Math.max(0, Math.floor(seconds));
@@ -120,13 +124,24 @@ function runStart(run) {
   return parseDate(run.run_started_at) || parseDate(run.created_at) || new Date(0);
 }
 
+function runEndDate(run) {
+  if (typeof run.duration_seconds !== "number" || Number.isNaN(run.duration_seconds)) return null;
+  return new Date(runStart(run).getTime() + run.duration_seconds * 1000);
+}
+
+function runDurationSeconds(run) {
+  if (run.status === "completed") return run.duration_seconds;
+  const generated = parseDate(state.data.generated_at);
+  if (!generated) return run.duration_seconds;
+  return Math.max(0, (generated.getTime() - runStart(run).getTime()) / 1000);
+}
+
 function windowStart() {
   const generated = parseDate(state.data.generated_at) || new Date();
   return new Date(generated.getTime() - state.windowDays * DAY_MS);
 }
 
-function filteredRows() {
-  const since = windowStart();
+function rowsSince(since) {
   const rows = [];
   for (const workflow of state.data.workflows) {
     for (const run of workflow.runs || []) {
@@ -138,6 +153,15 @@ function filteredRows() {
   return rows;
 }
 
+function filteredRows() {
+  return rowsSince(windowStart());
+}
+
+function matrixRows() {
+  const generated = parseDate(state.data.generated_at) || new Date();
+  return rowsSince(new Date(generated.getTime() - 7 * DAY_MS));
+}
+
 function isNightlyPr(workflow) {
   return workflow.file === NIGHTLY_PR_FILE || /pr/i.test(workflow.file || "");
 }
@@ -146,16 +170,6 @@ function workflowOrder(workflow) {
   if (workflow.file === NIGHTLY_FILE) return 0;
   if (workflow.file === NIGHTLY_PR_FILE) return 1;
   return 2;
-}
-
-function sortOverviewRows(rows) {
-  return rows.slice().sort((a, b) => {
-    if (a.dateKey !== b.dateKey) return a.dateKey < b.dateKey ? 1 : -1;
-    const order = workflowOrder(a.workflow) - workflowOrder(b.workflow);
-    if (order !== 0) return order;
-    if (a.start.getTime() !== b.start.getTime()) return b.start.getTime() - a.start.getTime();
-    return (b.run.id || 0) - (a.run.id || 0);
-  });
 }
 
 function hasJobDetails(run) {
@@ -174,9 +188,54 @@ function findSelectedRow(rows) {
 function ensureSelection(rows) {
   const current = findSelectedRow(rows);
   if (current) return current;
-  const fallback = sortOverviewRows(rows).find((row) => hasJobDetails(row.run)) || null;
+  const groups = groupOverviewRows(rows);
+  const fallbackGroup = groups.find((group) => group.primary && hasJobDetails(group.primary.run));
+  const fallback = fallbackGroup ? fallbackGroup.primary : null;
   state.selected = fallback ? { workflowFile: fallback.workflow.file, runId: fallback.run.id } : null;
   return fallback;
+}
+
+function splitPrimaryRun(runs) {
+  const ordered = runs.slice().sort((a, b) => {
+    const diff = runStart(b).getTime() - runStart(a).getTime();
+    if (diff !== 0) return diff;
+    return (b.id || 0) - (a.id || 0);
+  });
+  const primary = ordered.find((run) => run.status === "completed") || ordered[0] || null;
+  return { primary, secondary: ordered.filter((run) => run !== primary) };
+}
+
+function groupOverviewRows(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = `${row.dateKey}|${row.workflow.file}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { workflow: row.workflow, dateKey: row.dateKey, rows: [] };
+      groups.set(key, group);
+    }
+    group.rows.push(row);
+  }
+  const result = [];
+  for (const group of groups.values()) {
+    const byRun = new Map(group.rows.map((row) => [row.run, row]));
+    const { primary, secondary } = splitPrimaryRun(group.rows.map((row) => row.run));
+    result.push({
+      workflow: group.workflow,
+      dateKey: group.dateKey,
+      primary: primary ? byRun.get(primary) : null,
+      secondary: secondary.map((run) => byRun.get(run)),
+    });
+  }
+  return result.sort((a, b) => {
+    if (a.dateKey !== b.dateKey) return a.dateKey < b.dateKey ? 1 : -1;
+    const order = workflowOrder(a.workflow) - workflowOrder(b.workflow);
+    if (order !== 0) return order;
+    const aStart = a.primary ? a.primary.start.getTime() : 0;
+    const bStart = b.primary ? b.primary.start.getTime() : 0;
+    if (aStart !== bStart) return bStart - aStart;
+    return (b.primary?.run.id || 0) - (a.primary?.run.id || 0);
+  });
 }
 
 function passStats(summary) {
@@ -185,10 +244,10 @@ function passStats(summary) {
   return { success, failure, denom: success + failure };
 }
 
-function rateClass(percent) {
-  if (percent > 90) return "rate-high";
-  if (percent >= 70) return "rate-mid";
-  return "rate-low";
+function rateTextClass(percent) {
+  if (percent > 90) return "text-success";
+  if (percent >= 70) return "text-warning-emphasis";
+  return "text-danger";
 }
 
 function rateColor(percent) {
@@ -201,7 +260,7 @@ function passRateText(summary) {
   const { success, denom } = passStats(summary);
   if (denom === 0) return { text: "—", className: "text-muted" };
   const percent = Math.round((success / denom) * 100);
-  return { text: `${percent}%`, className: rateClass(percent) };
+  return { text: `${percent}%`, className: rateTextClass(percent) };
 }
 
 function median(values) {
@@ -210,7 +269,7 @@ function median(values) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-function slowThresholds(rows) {
+function durationMedians(rows) {
   const durationsByWorkflow = new Map();
   for (const row of rows) {
     if (row.run.status !== "completed" || row.run.duration_seconds == null) continue;
@@ -218,11 +277,104 @@ function slowThresholds(rows) {
     list.push(row.run.duration_seconds);
     durationsByWorkflow.set(row.workflow.file, list);
   }
-  const thresholds = new Map();
+  const medians = new Map();
   for (const [file, durations] of durationsByWorkflow) {
-    if (durations.length >= 3) thresholds.set(file, median(durations) * 1.5);
+    if (durations.length >= 3) medians.set(file, median(durations));
   }
-  return thresholds;
+  return medians;
+}
+
+function simplifyJobName(name, prefix) {
+  const raw = String(name ?? "");
+  let base = raw;
+  let label = "";
+  if (raw.includes(" (")) {
+    const index = raw.lastIndexOf(" (");
+    base = raw.slice(0, index);
+    let inner = raw.slice(index + 2);
+    if (inner.endsWith(")")) inner = inner.slice(0, -1);
+    const cut = inner.indexOf(" / ");
+    const kept = cut === -1 ? inner : inner.slice(0, cut);
+    label = kept
+      .split(",")
+      .map((token) => token.trim())
+      .filter((token) => token && !token.endsWith("..."))
+      .join(", ");
+  }
+  let segments = base.split(" / ");
+  if (prefix !== undefined && segments[0] === prefix) segments = segments.slice(1);
+  const kept = [];
+  for (const segment of segments) {
+    if (segment === "run") continue;
+    if (kept.length > 0 && segment === kept[kept.length - 1]) continue;
+    kept.push(segment);
+  }
+  const main = kept[0] || "";
+  const detailParts = kept.slice(1);
+  if (label) detailParts.push(`(${label})`);
+  return { main, detail: detailParts.join(" / ") };
+}
+
+function workflowPrefix(runs) {
+  let prefix;
+  let seen = false;
+  for (const run of runs || []) {
+    for (const job of run.jobs || []) {
+      const segments = String(job.name ?? "").split(" / ");
+      if (segments.length < 2) return undefined;
+      if (!seen) {
+        prefix = segments[0];
+        seen = true;
+      } else if (segments[0] !== prefix) {
+        return undefined;
+      }
+    }
+  }
+  return seen ? prefix : undefined;
+}
+
+function jobLabelHtml(name, prefix, extraTitle) {
+  const raw = String(name ?? "");
+  const { main, detail } = simplifyJobName(raw, prefix);
+  const title = extraTitle ? `${raw} — ${extraTitle}` : raw;
+  const detailHtml = detail ? `<span class="job-label-detail">${escapeHtml(detail)}</span>` : "";
+  return `<span class="job-label" title="${escapeHtml(title)}"><span class="job-label-main">${escapeHtml(main)}</span>${detailHtml}</span>`;
+}
+
+function parseCronNumber(value, max) {
+  if (!/^\d{1,2}$/.test(value)) return null;
+  const number = Number(value);
+  return number >= 0 && number <= max ? number : null;
+}
+
+function formatSchedule(crons, zoneOption) {
+  if (!Array.isArray(crons) || crons.length === 0) return null;
+  const times = [];
+  for (const cron of crons) {
+    const fields = String(cron ?? "").trim().split(/\s+/);
+    if (fields.length !== 5 || fields[2] !== "*" || fields[3] !== "*" || fields[4] !== "*") return null;
+    const minute = parseCronNumber(fields[0], 59);
+    if (minute === null) return null;
+    const hours = fields[1].split(",").map((part) => parseCronNumber(part, 23));
+    if (hours.some((hour) => hour === null)) return null;
+    for (const hour of hours) times.push({ hour, minute });
+  }
+  const today = dateKeyInZone(new Date(), zoneOption).split("-").map(Number);
+  const timeFormatter = formatterFor(zoneOption, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const formatted = times.map(({ hour, minute }) => {
+    const date = new Date(Date.UTC(today[0], today[1] - 1, today[2], hour, minute));
+    const parts = timeFormatter.formatToParts(date);
+    const value = (type) => parts.find((part) => part.type === type).value;
+    return `${value("hour")}:${value("minute")}`;
+  });
+  formatted.sort();
+  const zoneName = new Intl.DateTimeFormat("en-US", {
+    timeZone: zoneOf(zoneOption),
+    timeZoneName: "shortOffset",
+  })
+    .formatToParts(new Date())
+    .find((part) => part.type === "timeZoneName").value;
+  return `${formatted.join(" & ")} ${zoneName} daily`;
 }
 
 function jobCategory(job) {
@@ -267,15 +419,37 @@ function runIcon(run) {
   }
 }
 
-function durationHtml(run, threshold) {
-  const text = formatDuration(run.duration_seconds);
+function durationCellHtml(run, medianValue, zoneOption) {
+  const text = formatDuration(runDurationSeconds(run));
+  const start = runStart(run);
   if (run.status !== "completed") {
-    return `<span class="text-primary text-nowrap"><i class="bi bi-hourglass-split me-1"></i>${text}</span>`;
+    const title = `Total duration ${text}, started ${formatDateTime(start, zoneOption)}, still running as of the last refresh`;
+    return `<td class="text-center duration-cell" title="${escapeHtml(title)}"><span class="text-primary">${escapeHtml(text)} <i class="bi bi-hourglass-split"></i></span></td>`;
   }
-  if (threshold != null && run.duration_seconds != null && run.duration_seconds >= threshold) {
-    return `<span class="slow-duration">${text}</span>`;
+  const end = runEndDate(run);
+  let title = `Total duration ${text}, started ${formatDateTime(start, zoneOption)}, finished ${end ? formatDateTime(end, zoneOption) : "—"}`;
+  let className = "text-muted";
+  let icon = "";
+  if (medianValue != null && medianValue > 0 && run.duration_seconds != null && run.duration_seconds >= medianValue * 1.5) {
+    className += " fw-semibold";
+    icon = ' <i class="bi bi-clock-history"></i>';
+    title += `, ${(run.duration_seconds / medianValue).toFixed(1)}× the median of this window`;
   }
-  return text;
+  return `<td class="text-center duration-cell" title="${escapeHtml(title)}"><span class="${className}">${escapeHtml(text)}${icon}</span></td>`;
+}
+
+function runCellHtml(group) {
+  const run = group.primary.run;
+  const primaryLink = `<a href="${escapeHtml(run.html_url)}" target="_blank" rel="noopener noreferrer" class="text-decoration-none ms-1"><small>#${escapeHtml(run.run_number)}</small></a>`;
+  let html = `${runIcon(run)}${primaryLink}`;
+  if (group.secondary.length > 0) {
+    const others = group.secondary.map((row) => {
+      const other = row.run;
+      return `${runIcon(other)}<a class="run-other ms-1" href="${escapeHtml(other.html_url)}" data-run-id="${escapeHtml(other.id)}" title="Show the jobs of run #${escapeHtml(other.run_number)}">#${escapeHtml(other.run_number)}</a>`;
+    });
+    html += `<div class="run-others small" title="Other runs on this date">${others.join("  ")}</div>`;
+  }
+  return `<td class="text-center text-nowrap">${html}</td>`;
 }
 
 function renderUpdatedAt() {
@@ -299,79 +473,124 @@ function renderOverviewBadge(row) {
   element.textContent = `${date} · ${row.workflow.name} · #${row.run.run_number}`;
 }
 
-function setStat(id, text, className) {
+function setStatHtml(id, html, className, title) {
   const element = document.getElementById(id);
-  element.textContent = text;
+  element.innerHTML = html;
   element.className = "fs-4" + (className ? ` ${className}` : "");
+  if (title) element.title = title;
+  else element.removeAttribute("title");
 }
 
 function renderStats(row) {
   const run = row?.run;
   if (!run) {
-    for (const id of STAT_IDS) setStat(id, "—", "text-muted");
+    for (const id of STAT_IDS) setStatHtml(id, "—", "text-muted");
     return;
   }
   if (!Array.isArray(run.jobs)) {
-    for (const id of STAT_IDS) setStat(id, "Job details unavailable", "stat-unavailable text-muted");
+    for (const id of STAT_IDS) setStatHtml(id, escapeHtml("Job details unavailable"), "stat-unavailable text-muted");
     return;
   }
   const summary = run.summary || {};
   const { success, failure, denom } = passStats(summary);
   const skipped = (summary.cancelled || 0) + (summary.skipped || 0);
   const rate = passRateText(summary);
-  setStat("stat-jobs-passed", `${success}/${denom}`, "");
-  setStat("stat-failed", String(failure), "text-danger");
-  setStat("stat-skip-cncl", skipped > 0 ? String(skipped) : "—", skipped > 0 ? "text-danger" : "text-muted");
-  setStat("stat-tests-passed", "—", "");
-  setStat("stat-pass-rate", rate.text, rate.className);
-  setStat("stat-duration", formatDuration(run.duration_seconds), "");
+  setStatHtml(
+    "stat-jobs-passed",
+    denom > 0
+      ? `<span class="text-success">${success}</span><span class="text-muted fs-6">/${denom}</span>`
+      : '<span class="text-muted">—</span>',
+    ""
+  );
+  setStatHtml("stat-failed", `<span class="text-danger">${failure}</span>`, "");
+  setStatHtml(
+    "stat-skip-cncl",
+    skipped > 0 ? `<span class="text-secondary">${skipped}</span>` : '<span class="text-muted">—</span>',
+    ""
+  );
+  setStatHtml("stat-tests-passed", '<span class="text-muted">—</span>', "");
+  setStatHtml(
+    "stat-pass-rate",
+    denom > 0 ? `<span class="${rate.className}">${rate.text}</span>` : '<span class="text-muted">—</span>',
+    "",
+    denom > 0 ? `${success}/${denom} jobs passed` : null
+  );
+  const start = runStart(run);
+  let durationTitle;
+  if (run.status !== "completed") {
+    durationTitle = `Started ${formatDateTime(start, state.timeZone)}, still running as of the last refresh`;
+  } else {
+    const end = runEndDate(run);
+    durationTitle = `Started ${formatDateTime(start, state.timeZone)}, finished ${end ? formatDateTime(end, state.timeZone) : "—"}`;
+  }
+  setStatHtml("stat-duration", escapeHtml(formatDuration(runDurationSeconds(run))), "", durationTitle);
 }
 
-function overviewRowHtml(row, date, rowspan, thresholds) {
-  const { workflow, run } = row;
+function overviewRowHtml(group, date, rowspan, medians) {
+  const { workflow, primary, secondary } = group;
+  const run = primary.run;
   const summary = run.summary || {};
   const { success, failure, denom } = passStats(summary);
   const skipped = (summary.cancelled || 0) + (summary.skipped || 0);
   const rate = passRateText(summary);
   const selected =
-    state.selected && state.selected.workflowFile === workflow.file && state.selected.runId === run.id;
+    state.selected &&
+    state.selected.workflowFile === workflow.file &&
+    (state.selected.runId === run.id || secondary.some((row) => row.run.id === state.selected.runId));
   const cells = [];
   if (rowspan > 0) {
     cells.push(
-      `<td rowspan="${rowspan}" class="overview-date"><div>${date.main}</div><div class="text-muted">${date.weekday}</div></td>`
+      `<td rowspan="${rowspan}" class="overview-date"><strong>${date.main}</strong> <span class="text-muted">${date.weekday}</span></td>`
     );
   }
-  cells.push(`<td>${escapeHtml(workflow.name)}</td>`);
+  const scheduleText = formatSchedule(workflow.schedule, state.timeZone);
+  const infoIcon = scheduleText
+    ? ` <i class="bi bi-info-circle text-muted" title="${escapeHtml(`Schedule: ${scheduleText}`)}"></i>`
+    : "";
+  cells.push(`<td>${escapeHtml(workflow.name)}${infoIcon}</td>`);
   if (!Array.isArray(run.jobs)) {
     cells.push('<td colspan="3" class="text-center text-muted small">Job details unavailable</td>');
   } else {
-    cells.push(`<td class="text-center">${success}/${denom}</td>`);
-    cells.push(`<td class="text-center">${failure > 0 ? `<span class="text-danger fw-bold">${failure}</span>` : "0"}</td>`);
-    cells.push(`<td class="text-center">${skipped > 0 ? skipped : "—"}</td>`);
+    cells.push(
+      `<td class="text-center"><span class="text-success">${success}</span>/<span class="text-muted">${denom}</span></td>`
+    );
+    cells.push(
+      `<td class="text-center">${failure > 0 ? `<span class="text-danger fw-bold">${failure}</span>` : '<span class="text-muted">0</span>'}</td>`
+    );
+    cells.push(
+      `<td class="text-center">${skipped > 0 ? `<span class="text-muted">${skipped}</span>` : '<span class="text-muted">—</span>'}</td>`
+    );
   }
-  cells.push('<td class="text-center">—</td>');
-  cells.push(`<td class="text-center ${rate.className} fw-semibold">${rate.text}</td>`);
-  cells.push(`<td class="text-center">${durationHtml(run, thresholds.get(workflow.file))}</td>`);
-  cells.push(
-    `<td class="text-center text-nowrap">${runIcon(run)} <a href="${escapeHtml(run.html_url)}" target="_blank" rel="noopener noreferrer">#${escapeHtml(run.run_number)}</a></td>`
-  );
-  const rowClass = selected ? ' class="row-selected"' : "";
-  return `<tr${rowClass} data-workflow="${escapeHtml(workflow.file)}" data-run-id="${escapeHtml(run.id)}">${cells.join("")}</tr>`;
+  cells.push('<td class="text-center"><span class="text-muted">—</span></td>');
+  const runningBadge = `<span class="badge status-badge ${STATUS_BADGES.running.className}">${STATUS_BADGES.running.label}</span>`;
+  if (run.status !== "completed") {
+    cells.push(`<td class="text-center">${runningBadge}</td>`);
+  } else if (denom === 0) {
+    cells.push('<td class="text-center"><span class="text-muted">—</span></td>');
+  } else {
+    cells.push(
+      `<td class="text-center"><strong class="${rate.className}" title="${success}/${denom} jobs passed">${rate.text}</strong></td>`
+    );
+  }
+  cells.push(durationCellHtml(run, medians.get(workflow.file), state.timeZone));
+  cells.push(runCellHtml(group));
+  const rowClass = selected ? "run-row selected" : "run-row";
+  return `<tr class="${rowClass}" data-workflow="${escapeHtml(workflow.file)}" data-run-id="${escapeHtml(run.id)}">${cells.join("")}</tr>`;
 }
 
 function renderOverview(rows) {
-  const sorted = sortOverviewRows(rows);
-  const thresholds = slowThresholds(rows);
+  const groups = groupOverviewRows(rows);
+  const medians = durationMedians(rows);
   const body = document.getElementById("overview-body");
   const html = [];
   let index = 0;
-  while (index < sorted.length) {
+  while (index < groups.length) {
     let end = index;
-    while (end < sorted.length && sorted[end].dateKey === sorted[index].dateKey) end += 1;
-    const group = sorted.slice(index, end);
-    const date = dateParts(group[0].dateKey);
-    group.forEach((row, offset) => {
-      html.push(overviewRowHtml(row, date, offset === 0 ? group.length : 0, thresholds));
+    while (end < groups.length && groups[end].dateKey === groups[index].dateKey) end += 1;
+    const dateGroups = groups.slice(index, end);
+    const date = dateCellParts(dateGroups[0].dateKey);
+    dateGroups.forEach((group, offset) => {
+      html.push(overviewRowHtml(group, date, offset === 0 ? dateGroups.length : 0, medians));
     });
     index = end;
   }
@@ -387,11 +606,10 @@ function compareJobs(a, b) {
   return String(a.name || "").localeCompare(String(b.name || ""));
 }
 
-function jobRowHtml(job) {
+function jobRowHtml(job, prefix) {
   const category = jobCategory(job);
   const badge = jobStatusBadge(job);
   const labels = (job.runner_labels || []).join(", ") || job.runner_name || "";
-  const title = labels || "No runner labels";
   const duration =
     job.status !== "completed"
       ? `<span class="text-primary text-nowrap"><i class="bi bi-hourglass-split me-1"></i>${formatDuration(job.duration_seconds)}</span>`
@@ -401,7 +619,7 @@ function jobRowHtml(job) {
     : "—";
   const rowClass = category === "failure" ? ' class="row-failed"' : "";
   return `<tr${rowClass}>
-    <td class="job-name" title="${escapeHtml(title)}">${escapeHtml(job.name || "")}</td>
+    <td class="job-name">${jobLabelHtml(job.name || "", prefix, labels)}</td>
     <td><span class="badge status-badge ${badge.className}">${badge.label}</span></td>
     <td class="text-nowrap">${duration}</td>
     <td>${log}</td>
@@ -430,11 +648,12 @@ function renderTestResults(row) {
       '<tr><td colspan="4" class="text-center text-muted py-3">Job details unavailable</td></tr>';
     return;
   }
+  const prefix = workflowPrefix(row.workflow.runs || []);
   const jobs = run.jobs.slice().sort(compareJobs);
   const passed = jobs.filter((job) => jobCategory(job) === "success").length;
   badge.textContent = `${passed}/${jobs.length} passed`;
   body.innerHTML =
-    jobs.map(jobRowHtml).join("") ||
+    jobs.map((job) => jobRowHtml(job, prefix)).join("") ||
     '<tr><td colspan="4" class="text-center text-muted py-3">No jobs in this run.</td></tr>';
 }
 
@@ -548,6 +767,9 @@ function renderTrend(rows) {
       },
     },
   };
+  const dark = document.documentElement.getAttribute("data-bs-theme") === "dark";
+  Chart.defaults.color = dark ? "#adb5bd" : "#666";
+  Chart.defaults.borderColor = dark ? "rgba(255, 255, 255, 0.15)" : "rgba(0, 0, 0, 0.1)";
   if (state.chart) state.chart.destroy();
   state.chart = new Chart(document.getElementById("trend-chart"), config);
 }
@@ -559,57 +781,70 @@ function matrixWorkflows() {
   return workflows.slice();
 }
 
+function jobLabel(name, prefix) {
+  const { main, detail } = simplifyJobName(name, prefix);
+  const label = [main, detail].filter(Boolean).join(" ");
+  return label || String(name ?? "");
+}
+
 function buildMatrix(rows, workflows) {
   const dateSet = new Set();
   const sections = [];
   for (const workflow of workflows) {
     const workflowRows = rows.filter((row) => row.workflow === workflow);
     for (const row of workflowRows) dateSet.add(row.dateKey);
+    const prefix = workflowPrefix(workflow.runs || []);
     const cells = new Map();
-    const jobNames = new Set();
+    const labels = new Set();
+    const labelNames = new Map();
     for (const row of workflowRows) {
       if (!Array.isArray(row.run.jobs)) continue;
       for (const job of row.run.jobs) {
-        const name = job.name || "(unnamed job)";
-        jobNames.add(name);
+        const rawName = job.name || "(unnamed job)";
+        const label = jobLabel(rawName, prefix);
+        labels.add(label);
+        if (!labelNames.has(label)) labelNames.set(label, rawName);
         const category = jobCategory(job);
-        let byJob = cells.get(row.dateKey);
-        if (!byJob) {
-          byJob = new Map();
-          cells.set(row.dateKey, byJob);
+        let byLabel = cells.get(row.dateKey);
+        if (!byLabel) {
+          byLabel = new Map();
+          cells.set(row.dateKey, byLabel);
         }
-        const existing = byJob.get(name);
+        const existing = byLabel.get(label);
         if (!existing || SEVERITY[category] > SEVERITY[existing.category]) {
-          byJob.set(name, { category, job });
+          byLabel.set(label, { category, job });
         }
       }
     }
-    sections.push({ workflow, cells, jobNames });
+    sections.push({ workflow, prefix, cells, labels, labelNames });
   }
   return { dates: Array.from(dateSet).sort().reverse(), sections };
 }
 
-function visibleJobNames(section) {
-  const names = Array.from(section.jobNames).sort((a, b) => a.localeCompare(b));
-  if (state.showPassingJobs) return names;
-  return names.filter((name) => {
-    for (const byJob of section.cells.values()) {
-      const entry = byJob.get(name);
+function visibleJobLabels(section) {
+  const labels = Array.from(section.labels).sort((a, b) => a.localeCompare(b));
+  if (state.showPassingJobs) return labels;
+  return labels.filter((label) => {
+    for (const byLabel of section.cells.values()) {
+      const entry = byLabel.get(label);
       if (entry && entry.category !== "success") return true;
     }
     return false;
   });
 }
 
-function matrixCellHtml(section, dateKey, jobName) {
-  const entry = section.cells.get(dateKey)?.get(jobName);
-  if (!entry) return '<td class="matrix-cell text-muted">—</td>';
-  const info = MATRIX_ICONS[entry.category] || MATRIX_ICONS.unknown;
-  const title = `${info.label} — ${dateParts(dateKey).main}`;
-  if (entry.category === "failure" && entry.job.html_url) {
-    return `<td class="matrix-cell"><a href="${escapeHtml(entry.job.html_url)}" target="_blank" rel="noopener noreferrer" class="${info.className}" title="${escapeHtml(title)} (open job on GitHub)"><i class="bi ${info.icon}"></i></a></td>`;
+function matrixCellHtml(section, dateKey, label) {
+  const entry = section.cells.get(dateKey)?.get(label);
+  if (!entry) return '<td class="matrix-cell"><small class="text-muted">—</small></td>';
+  if (entry.category === "failure") {
+    if (entry.job.html_url) {
+      return `<td class="matrix-cell"><a href="${escapeHtml(entry.job.html_url)}" target="_blank" rel="noopener noreferrer" class="text-danger fw-bold text-decoration-none" title="Fail — click for logs">✗</a></td>`;
+    }
+    return '<td class="matrix-cell"><span class="text-danger fw-bold" title="Fail">✗</span></td>';
   }
-  return `<td class="matrix-cell"><i class="bi ${info.icon} ${info.className}" title="${escapeHtml(title)}"></i></td>`;
+  const info = MATRIX_SYMBOLS[entry.category];
+  if (!info) return '<td class="matrix-cell"><small class="text-muted">—</small></td>';
+  return `<td class="matrix-cell"><span class="${info.className}" title="${info.label}">${info.symbol}</span></td>`;
 }
 
 function totalRowHtml(sections, dates) {
@@ -618,9 +853,9 @@ function totalRowHtml(sections, dates) {
       let success = 0;
       let denom = 0;
       for (const section of sections) {
-        const byJob = section.cells.get(dateKey);
-        if (!byJob) continue;
-        for (const entry of byJob.values()) {
+        const byLabel = section.cells.get(dateKey);
+        if (!byLabel) continue;
+        for (const entry of byLabel.values()) {
           if (entry.category === "success") {
             success += 1;
             denom += 1;
@@ -629,23 +864,23 @@ function totalRowHtml(sections, dates) {
           }
         }
       }
-      if (denom === 0) return '<td class="matrix-cell text-muted">—</td>';
+      if (denom === 0) return '<td class="matrix-cell text-center text-muted">—</td>';
       const className = success === denom ? "text-success" : "text-danger";
-      return `<td class="matrix-cell fw-bold ${className}">${success}/${denom}</td>`;
+      return `<td class="matrix-cell text-center ${className}">${success}/${denom}</td>`;
     })
     .join("");
-  return `<tr class="matrix-total"><th scope="row" class="matrix-task">Pass / Total</th>${cells}</tr>`;
+  return `<tr class="table-light fw-bold matrix-total"><td class="matrix-task">Pass / Total</td>${cells}</tr>`;
 }
 
-function renderMatrix(rows) {
+function renderMatrix() {
   const workflows = matrixWorkflows();
-  const { dates, sections } = buildMatrix(rows, workflows);
+  const { dates, sections } = buildMatrix(matrixRows(), workflows);
   const head = document.getElementById("matrix-head");
   const body = document.getElementById("matrix-body");
   const headerCells = dates
     .map((key) => {
-      const date = dateParts(key);
-      return `<th class="matrix-date"><div>${date.main}</div><div class="fw-normal text-muted">${date.weekday}</div></th>`;
+      const date = dateCellParts(key);
+      return `<th class="text-center matrix-date"><div>${date.main}</div><div class="text-muted fw-normal">${date.weekday}</div></th>`;
     })
     .join("");
   head.innerHTML = `<tr><th class="matrix-task">Task</th>${headerCells}</tr>`;
@@ -656,19 +891,24 @@ function renderMatrix(rows) {
   }
   const parts = [];
   for (const section of sections) {
+    const scheduleText = formatSchedule(section.workflow.schedule, state.timeZone);
+    const scheduleSpan = scheduleText
+      ? ` <span class="text-muted fw-normal small">· Schedule: ${escapeHtml(scheduleText)}.</span>`
+      : "";
     parts.push(
-      `<tr class="matrix-section"><th colspan="${dates.length + 1}">${escapeHtml(section.workflow.name)}</th></tr>`
+      `<tr class="wf-section-header"><td colspan="${dates.length + 1}">${escapeHtml(section.workflow.name)}${scheduleSpan}</td></tr>`
     );
-    const names = visibleJobNames(section);
-    if (names.length === 0) {
-      const dashes = dates.map(() => '<td class="matrix-cell text-muted">—</td>').join("");
-      parts.push(`<tr><th class="matrix-task text-muted">No jobs to show</th>${dashes}</tr>`);
+    const labels = visibleJobLabels(section);
+    if (labels.length === 0) {
+      const dashes = dates.map(() => '<td class="matrix-cell"><small class="text-muted">—</small></td>').join("");
+      parts.push(`<tr><td class="matrix-task text-muted">No jobs to show</td>${dashes}</tr>`);
       continue;
     }
-    for (const name of names) {
-      const cells = dates.map((key) => matrixCellHtml(section, key, name)).join("");
+    for (const label of labels) {
+      const cells = dates.map((key) => matrixCellHtml(section, key, label)).join("");
+      const rawName = section.labelNames.get(label) || label;
       parts.push(
-        `<tr><th scope="row" class="matrix-task"><span class="task-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span></th>${cells}</tr>`
+        `<tr><td class="matrix-task">${jobLabelHtml(rawName, section.prefix)}</td>${cells}</tr>`
       );
     }
   }
@@ -684,7 +924,7 @@ function renderAll() {
   renderStats(selectedRow);
   renderOverview(rows);
   renderTestResults(selectedRow);
-  renderMatrix(rows);
+  renderMatrix();
   renderTrend(rows);
 }
 
@@ -692,6 +932,16 @@ function setActiveButton(group, activeButton) {
   for (const button of group.querySelectorAll("button")) {
     button.classList.toggle("active", button === activeButton);
   }
+}
+
+function selectRun(workflowFile, runId) {
+  state.selected = { workflowFile, runId };
+  const rows = filteredRows();
+  const selectedRow = findSelectedRow(rows);
+  renderOverviewBadge(selectedRow);
+  renderStats(selectedRow);
+  renderOverview(rows);
+  renderTestResults(selectedRow);
 }
 
 function bindEvents() {
@@ -721,28 +971,27 @@ function bindEvents() {
     if (!button) return;
     state.matrixWorkflow = button.dataset.filter;
     setActiveButton(event.currentTarget, button);
-    renderMatrix(filteredRows());
+    renderMatrix();
   });
 
   document.getElementById("show-passing-jobs").addEventListener("change", (event) => {
     state.showPassingJobs = event.target.checked;
-    renderMatrix(filteredRows());
+    renderMatrix();
   });
 
   document.getElementById("overview-body").addEventListener("click", (event) => {
+    const other = event.target.closest("a.run-other");
+    if (other) {
+      event.preventDefault();
+      const rowElement = other.closest("tr[data-run-id]");
+      if (!rowElement) return;
+      selectRun(rowElement.dataset.workflow, Number(other.dataset.runId));
+      return;
+    }
     if (event.target.closest("a")) return;
     const rowElement = event.target.closest("tr[data-run-id]");
     if (!rowElement) return;
-    state.selected = {
-      workflowFile: rowElement.dataset.workflow,
-      runId: Number(rowElement.dataset.runId),
-    };
-    const rows = filteredRows();
-    const selectedRow = findSelectedRow(rows);
-    renderOverviewBadge(selectedRow);
-    renderStats(selectedRow);
-    renderOverview(rows);
-    renderTestResults(selectedRow);
+    selectRun(rowElement.dataset.workflow, Number(rowElement.dataset.runId));
   });
 }
 
@@ -750,6 +999,7 @@ function applyTheme() {
   const media = window.matchMedia("(prefers-color-scheme: dark)");
   const update = () => {
     document.documentElement.setAttribute("data-bs-theme", media.matches ? "dark" : "light");
+    if (state.data) renderTrend(filteredRows());
   };
   update();
   media.addEventListener("change", update);
@@ -778,4 +1028,19 @@ function init() {
   loadData();
 }
 
-document.addEventListener("DOMContentLoaded", init);
+if (typeof document !== "undefined") {
+  document.addEventListener("DOMContentLoaded", init);
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    simplifyJobName,
+    workflowPrefix,
+    jobLabelHtml,
+    formatSchedule,
+    splitPrimaryRun,
+    groupOverviewRows,
+    dateCellParts,
+    jobLabel,
+  };
+}

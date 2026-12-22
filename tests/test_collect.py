@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import os
@@ -392,7 +393,8 @@ class CollectTests(unittest.TestCase):
             return [{"id": 13, "conclusion": "skipped"}]
 
         with mock.patch("collect.fetch_workflow_runs", side_effect=fake_fetch_runs), \
-                mock.patch("collect.fetch_jobs", side_effect=fake_fetch_jobs):
+                mock.patch("collect.fetch_jobs", side_effect=fake_fetch_jobs), \
+                mock.patch("collect.fetch_schedule", return_value=["0 16 * * *"]):
             document = collect.collect(30, "tok", now=self.now)
 
         self.assertEqual(document["schema_version"], 1)
@@ -426,14 +428,93 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(second[0]["summary"]["skipped"], 1)
 
     def test_collect_fails_when_run_list_fails(self):
-        with mock.patch("collect.fetch_workflow_runs", side_effect=http_error(500)):
+        with mock.patch("collect.fetch_workflow_runs", side_effect=http_error(500)), \
+                mock.patch("collect.fetch_schedule", return_value=["0 16 * * *"]):
             with self.assertRaises(HTTPError):
                 collect.collect(30, "tok", now=self.now)
+
+    def test_collect_records_schedule_and_schedule_error(self):
+        content = base64.b64encode(
+            b'on:\n  schedule:\n    - cron: "0 8 * * *"\n    - cron: "0 20 * * *"\n'
+        ).decode()
+
+        def fake_fetch_json(url, token, sleep=None):
+            if "nightly-test-npu.yml" in url:
+                return {"content": content}
+            raise http_error(404)
+
+        with mock.patch("collect.fetch_workflow_runs", return_value=[]), \
+                mock.patch("collect.fetch_json", side_effect=fake_fetch_json):
+            document = collect.collect(30, "tok", now=self.now)
+
+        first = document["workflows"][0]
+        second = document["workflows"][1]
+        self.assertEqual(first["schedule"], ["0 8 * * *", "0 20 * * *"])
+        self.assertNotIn("schedule_error", first)
+        self.assertNotIn("schedule", second)
+        self.assertTrue(second["schedule_error"])
+        self.assertEqual(
+            list(first)[:3],
+            ["file", "name", "schedule"],
+        )
+
+
+class ParseCronsTests(unittest.TestCase):
+    def test_single_quoted_cron(self):
+        text = 'on:\n  schedule:\n    - cron: "0 16 * * *"\n'
+        self.assertEqual(collect.parse_crons(text), ["0 16 * * *"])
+
+    def test_two_crons_on_separate_lines(self):
+        text = "on:\n  schedule:\n    - cron: '0 8,20 * * *'\n    - cron: 0 16 * * *\n"
+        self.assertEqual(collect.parse_crons(text), ["0 8,20 * * *", "0 16 * * *"])
+
+    def test_no_crons(self):
+        text = "on:\n  push:\n    branches: [main]\n"
+        self.assertEqual(collect.parse_crons(text), [])
+
+
+class FetchScheduleTests(unittest.TestCase):
+    def test_decodes_content_and_parses_crons(self):
+        content = base64.b64encode(b'    - cron: "0 16 * * *"\n').decode()
+        with mock.patch("collect.fetch_json", return_value={"content": content}) as fetch_json:
+            schedule = collect.fetch_schedule("nightly-test-npu.yml", "tok")
+        self.assertEqual(schedule, ["0 16 * * *"])
+        self.assertEqual(
+            fetch_json.call_args.args[0],
+            "https://api.github.com/repos/sgl-project/sglang/contents/.github/workflows/nightly-test-npu.yml",
+        )
+        self.assertEqual(fetch_json.call_args.args[1], "tok")
+
+    def test_returns_none_on_failure(self):
+        with mock.patch("collect.fetch_json", side_effect=http_error(404)):
+            self.assertIsNone(collect.fetch_schedule("nightly-test-npu.yml", "tok"))
+        with mock.patch("collect.fetch_json", return_value={"content": None}):
+            self.assertIsNone(collect.fetch_schedule("nightly-test-npu.yml", "tok"))
 
 
 class ValidateDataTests(unittest.TestCase):
     def test_valid_document(self):
         self.assertEqual(collect.validate_data(valid_document()), [])
+
+    def test_accepts_schedule_or_schedule_error(self):
+        data = valid_document()
+        data["workflows"][0]["schedule"] = ["0 16 * * *"]
+        data["workflows"][1]["schedule_error"] = "could not read workflow file"
+        self.assertEqual(collect.validate_data(data), [])
+
+    def test_rejects_invalid_schedule(self):
+        for schedule in ("0 16 * * *", [1], None, {"cron": "0 16 * * *"}):
+            with self.subTest(schedule=schedule):
+                data = valid_document()
+                data["workflows"][0]["schedule"] = schedule
+                self.assertTrue(collect.validate_data(data))
+
+    def test_rejects_invalid_schedule_error(self):
+        for schedule_error in ("", None, 5, []):
+            with self.subTest(schedule_error=schedule_error):
+                data = valid_document()
+                data["workflows"][0]["schedule_error"] = schedule_error
+                self.assertTrue(collect.validate_data(data))
 
     def test_rejects_wrong_schema_version(self):
         for version in (0, 2, "1", None, True):

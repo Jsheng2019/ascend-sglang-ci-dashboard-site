@@ -1,6 +1,8 @@
 import argparse
+import base64
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -131,6 +133,28 @@ def fetch_json(url, token, sleep=time.sleep):
         sleep(2 ** attempt)
 
 
+def parse_crons(text):
+    crons = []
+    for match in re.finditer(r"""cron:\s*(?:["']([^"']+)["']|([^\n#]+))""", text):
+        value = (match.group(1) or match.group(2) or "").strip()
+        if value:
+            crons.append(value)
+    return crons
+
+
+def fetch_schedule(workflow_file, token):
+    url = f"{API_BASE}/repos/{REPOSITORY}/contents/.github/workflows/{workflow_file}"
+    try:
+        data = fetch_json(url, token)
+        content = data.get("content") if isinstance(data, dict) else None
+        if not isinstance(content, str):
+            raise ValueError("missing content")
+        text = base64.b64decode(content).decode("utf-8", errors="replace")
+    except Exception:
+        return None
+    return parse_crons(text)
+
+
 def fetch_workflow_runs(workflow_file, since, token):
     runs = []
     page = 1
@@ -185,7 +209,14 @@ def collect(days, token, now=None):
             else:
                 runs.append(build_run(run, jobs))
         runs.sort(key=lambda run: run.get("run_started_at") or run.get("created_at") or "")
-        workflows.append({"file": workflow_file, "name": workflow_name, "runs": runs})
+        schedule = fetch_schedule(workflow_file, token)
+        entry = {"file": workflow_file, "name": workflow_name}
+        if schedule is None:
+            entry["schedule_error"] = "could not read workflow file"
+        else:
+            entry["schedule"] = schedule
+        entry["runs"] = runs
+        workflows.append(entry)
     return {
         "schema_version": 1,
         "generated_at": format_time(now),
@@ -211,6 +242,14 @@ def validate_data(data):
             errors.append(f"workflows[{index}] must be an object")
             continue
         label = workflow.get("file") or f"workflows[{index}]"
+        if "schedule" in workflow:
+            schedule = workflow["schedule"]
+            if not isinstance(schedule, list) or not all(isinstance(item, str) for item in schedule):
+                errors.append(f"{label}: schedule must be a list of strings")
+        if "schedule_error" in workflow:
+            schedule_error = workflow["schedule_error"]
+            if not isinstance(schedule_error, str) or not schedule_error:
+                errors.append(f"{label}: schedule_error must be a non-empty string")
         runs = workflow.get("runs")
         if not isinstance(runs, list) or not runs:
             errors.append(f"{label}: runs must be a non-empty list")

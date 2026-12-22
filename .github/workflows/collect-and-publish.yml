@@ -35,6 +35,8 @@ jobs:
           python-version: "3.12"
       - name: Run unit tests
         run: python3 -m unittest discover -s tests
+      - name: Run page script tests
+        run: node --test tests/test_app.js
       - name: Collect nightly CI data
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

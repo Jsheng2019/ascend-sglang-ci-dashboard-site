@@ -18,7 +18,6 @@
 
   --page-bg: #f8f9fa;
   --card-bg: #ffffff;
-  --card-header-bg: #ffffff;
   --section-bg: #e9ecef;
   --row-failed-bg: #fff5f5;
   --row-stripe-bg: #f2f2f2;
@@ -30,7 +29,6 @@
 [data-bs-theme="dark"] {
   --page-bg: #1a1a1a;
   --card-bg: #2d2d2d;
-  --card-header-bg: #3d3d3d;
   --section-bg: #3a3a3a;
   --row-failed-bg: rgba(220, 53, 69, 0.25);
   --row-stripe-bg: #343434;
@@ -53,8 +51,27 @@ body {
   font-weight: 600;
 }
 
-.update-bar {
-  background-color: var(--card-bg);
+.static-banner {
+  background-color: #e8f4fd;
+  border-bottom: 1px solid #bee5eb;
+  padding: 0.35rem 1rem;
+  text-align: center;
+  font-size: 0.82rem;
+  color: #0c5460;
+}
+
+[data-bs-theme="dark"] .static-banner {
+  background-color: #1e2a33;
+  border-bottom-color: #33505e;
+  color: #cfe8f3;
+}
+
+.text-muted {
+  color: #6c757d !important;
+}
+
+[data-bs-theme="dark"] .text-muted {
+  color: #adb5bd !important;
 }
 
 .card {
@@ -69,12 +86,13 @@ body {
 }
 
 .card-header {
-  background-color: var(--card-header-bg);
+  background-color: rgba(33, 37, 41, 0.03);
   border-bottom: 2px solid rgba(0, 0, 0, 0.125);
   font-weight: 600;
 }
 
 [data-bs-theme="dark"] .card-header {
+  background-color: #3d3d3d;
   border-bottom-color: #4d4d4d;
 }
 
@@ -85,10 +103,11 @@ body {
 .card-header .badge {
   padding: 0.375rem 0.625rem;
   font-weight: 600;
-  font-size: 0.875rem;
+  font-size: 0.75em;
 }
 
 .badge {
+  padding: 0.375rem 0.625rem;
   font-weight: 600;
 }
 
@@ -132,23 +151,6 @@ body {
   white-space: normal;
 }
 
-.rate-high {
-  color: var(--color-success);
-}
-
-.rate-mid {
-  color: var(--color-rate-mid);
-}
-
-.rate-low {
-  color: var(--color-danger);
-}
-
-.slow-duration {
-  color: var(--color-rate-mid);
-  font-weight: 700;
-}
-
 #loading .spinner-border {
   width: 3rem;
   height: 3rem;
@@ -171,8 +173,7 @@ body {
 
 .overview-table th,
 .overview-table td {
-  padding-left: 0.125rem;
-  padding-right: 0.125rem;
+  padding: 4px 2px;
 }
 
 .overview-table thead th {
@@ -187,13 +188,22 @@ body {
   --bs-table-bg-state: rgba(13, 110, 253, 0.04);
 }
 
-.overview-table tbody tr.row-selected > * {
+.overview-table tbody tr.selected > * {
   --bs-table-bg-state: rgba(13, 110, 253, 0.08);
+}
+
+.overview-table tbody td:nth-last-child(2),
+.overview-table tbody td:nth-last-child(3) {
+  white-space: nowrap;
 }
 
 .overview-date {
   white-space: nowrap;
   line-height: 1.15;
+}
+
+.run-others {
+  margin-top: 2px;
 }
 
 #results-card .card-body {
@@ -211,11 +221,16 @@ body {
   position: sticky;
   top: 0;
   z-index: 1;
-  background-color: var(--card-bg);
 }
 
 .results-table {
   table-layout: fixed;
+  font-size: 0.82rem;
+}
+
+.results-table th,
+.results-table td {
+  padding: 4px;
 }
 
 .results-table thead th {
@@ -224,17 +239,19 @@ body {
 
 .results-table th:nth-child(2),
 .results-table td:nth-child(2) {
-  width: 5rem;
+  width: 68px;
+  text-align: center;
 }
 
 .results-table th:nth-child(3),
 .results-table td:nth-child(3) {
-  width: 5rem;
+  width: 64px;
+  text-align: center;
 }
 
 .results-table th:nth-child(4),
 .results-table td:nth-child(4) {
-  width: 2.5rem;
+  width: 34px;
   text-align: center;
 }
 
@@ -248,6 +265,24 @@ body {
 
 .log-link {
   text-decoration: none;
+}
+
+.job-label-main,
+.job-label-detail {
+  display: block;
+}
+
+.job-label-detail {
+  font-size: 0.8em;
+  color: #6c757d;
+}
+
+[data-bs-theme="dark"] .job-label-detail {
+  color: #adb5bd;
+}
+
+.matrix-table .job-label-main {
+  font-size: 14px;
 }
 
 .chart-container {
@@ -266,23 +301,9 @@ body {
 
 .matrix-table th,
 .matrix-table td {
-  padding: 0.25rem 0.3rem;
+  padding: 0.25rem;
   text-align: center;
   white-space: nowrap;
-}
-
-.matrix-table .matrix-task {
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  width: 20rem;
-  min-width: 20rem;
-  max-width: 20rem;
-  text-align: left;
-}
-
-.matrix-table tbody .matrix-task {
-  background-color: var(--card-bg);
 }
 
 .matrix-table thead th {
@@ -291,44 +312,90 @@ body {
   z-index: 3;
 }
 
-.matrix-table thead th.matrix-task {
+.matrix-table thead th:first-child {
+  position: sticky;
+  left: 0;
   z-index: 4;
+  min-width: 220px;
+  padding: 0.25rem;
+  font-weight: 700;
+  text-align: left;
 }
 
-.matrix-table .matrix-section th {
+.matrix-table thead th:not(:first-child) {
+  min-width: 50px;
+  padding: 4px 2px;
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.matrix-table tbody td.matrix-task {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  max-width: 22rem;
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.matrix-table tbody tr:not(.matrix-total) > td.matrix-task {
+  background-color: var(--card-bg);
+}
+
+.matrix-table tbody tr:nth-of-type(odd):not(.matrix-total) > td.matrix-task {
+  background-color: var(--row-stripe-bg);
+}
+
+.matrix-table .wf-section-header td {
   position: sticky;
   left: 0;
   z-index: 1;
   text-align: left;
-  background-color: var(--section-bg);
+  background-color: #f0f1f3;
   box-shadow: none;
+  font-size: 0.85rem;
+  font-weight: 600;
 }
 
-.matrix-table tbody tr:not(.matrix-section):nth-child(odd) > th.matrix-task {
-  background-color: var(--row-stripe-bg);
+[data-bs-theme="dark"] .matrix-table .wf-section-header td {
+  background-color: var(--section-bg);
 }
 
-.matrix-table .matrix-total th,
-.matrix-table .matrix-total td {
+.matrix-table tbody tr.matrix-total > td,
+.matrix-table tbody tr.matrix-total > th {
+  --bs-table-bg-type: transparent;
   border-top: 2px solid var(--bs-border-color);
+  font-weight: 700;
 }
 
-.matrix-cell i,
-.matrix-cell a {
-  font-size: 0.95rem;
+.matrix-table tbody tr.matrix-total > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background-color: #f8f9fa;
+}
+
+[data-bs-theme="dark"] .matrix-table tbody tr.matrix-total > :first-child {
+  background-color: var(--section-bg);
+}
+
+.matrix-table .matrix-cell {
+  min-width: 50px;
+  text-align: center;
 }
 
 .matrix-cell a {
   text-decoration: none;
 }
 
-.task-name {
-  display: inline-block;
-  overflow-wrap: anywhere;
-  vertical-align: bottom;
-}
-
 @media (min-width: 992px) {
+  .navbar-nav.me-auto .nav-link i {
+    display: block;
+    text-align: left;
+  }
+
   .results-col {
     position: relative;
     min-height: 420px;
@@ -357,6 +424,11 @@ body {
     font-size: 0.875rem;
   }
 
+  .static-banner {
+    padding: 0.3rem 0.5rem;
+    font-size: 0.75rem;
+  }
+
   .card-body {
     padding: 0.75rem;
   }
@@ -365,7 +437,7 @@ body {
     padding: 0.5rem 0.75rem;
   }
 
-  .matrix-table .matrix-task {
+  .matrix-table tbody td.matrix-task {
     width: 40vw;
     min-width: 40vw;
     max-width: 40vw;

@@ -10,24 +10,56 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary py-2">
     <div class="container-fluid">
       <a class="navbar-brand" href="#"><i class="bi bi-graph-up me-1"></i>SGLang NPU Dashboard</a>
-      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#main-nav" aria-controls="main-nav" aria-expanded="false" aria-label="Toggle navigation">
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
         <span class="navbar-toggler-icon"></span>
       </button>
-      <div class="collapse navbar-collapse" id="main-nav">
-        <ul class="navbar-nav ms-auto">
+      <div class="collapse navbar-collapse" id="navbarNav">
+        <ul class="navbar-nav me-auto">
           <li class="nav-item">
-            <a class="nav-link active" aria-current="page" href="#"><i class="bi bi-moon-stars me-1"></i>Nightly CI</a>
+            <a class="nav-link" aria-disabled="true" title="Not available yet"><i class="bi bi-grid-1x2"></i> Summary</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" aria-disabled="true" title="Not available yet"><i class="bi bi-bar-chart-steps"></i> Coverage</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link active" aria-current="page" href="#"><i class="bi bi-moon-stars"></i> Nightly CI</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" aria-disabled="true" title="Not available yet"><i class="bi bi-check2-square"></i> PR Test</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" aria-disabled="true" title="Not available yet"><i class="bi bi-box-seam"></i> Docker Images</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" aria-disabled="true" title="Not available yet"><i class="bi bi-lightning-charge"></i> sgl-kernel-npu</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" aria-disabled="true" title="Not available yet"><i class="bi bi-git"></i> NPU PRs</a>
+          </li>
+        </ul>
+        <ul class="navbar-nav">
+          <li class="nav-item dropdown">
+            <a class="nav-link dropdown-toggle" href="#" id="githubDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-github"></i> GitHub</a>
+            <ul class="dropdown-menu dropdown-menu-end">
+              <li><a class="dropdown-item disabled" aria-disabled="true">SGLang Info</a></li>
+              <li><hr class="dropdown-divider"></li>
+              <li><a class="dropdown-item" href="https://github.com/sgl-project/sglang" target="_blank" rel="noopener noreferrer"><i class="bi bi-git"></i> SGLang Repo</a></li>
+              <li><hr class="dropdown-divider"></li>
+              <li><a class="dropdown-item" href="https://www.githubstatus.com/" target="_blank" rel="noopener noreferrer"><i class="bi bi-broadcast-pin"></i> GitHub Status</a></li>
+            </ul>
           </li>
         </ul>
       </div>
     </div>
   </nav>
 
-  <div class="update-bar border-bottom">
-    <div class="container-fluid d-flex justify-content-end align-items-center gap-2 mb-2">
+  <div class="static-banner"><i class="bi bi-clock-history"></i> This is a static snapshot. Data auto-updates every 2 hours.</div>
+
+  <main class="container-fluid py-4">
+    <div class="d-flex justify-content-end align-items-center gap-2 mb-2">
       <small class="text-muted"><i class="bi bi-clock-history"></i> Last Updated: <span id="updated-at"></span></small>
       <select id="timezone-select" class="form-select form-select-sm py-0" style="width: auto;" aria-label="Time zone">
         <option value="local">Local time</option>
@@ -36,9 +68,7 @@
         <option value="UTC">UTC</option>
       </select>
     </div>
-  </div>
 
-  <main class="container-fluid py-3">
     <div id="loading" class="text-center py-5">
       <div class="spinner-border text-primary" role="status" aria-hidden="true"></div>
       <p class="mt-2 mb-0 text-muted">Loading nightly CI data...</p>
@@ -162,12 +192,12 @@
               <p class="text-muted small mb-0" id="results-empty">Select a run in the Daily Run Overview to see its jobs.</p>
               <div class="table-responsive results-scroll d-none" id="results-wrapper">
                 <table class="table table-sm table-hover align-middle mb-0 results-table">
-                  <thead>
+                  <thead class="table-light">
                     <tr>
                       <th scope="col">Job Name</th>
-                      <th scope="col">Status</th>
-                      <th scope="col">Duration</th>
-                      <th scope="col">Log</th>
+                      <th scope="col" class="text-center">Status</th>
+                      <th scope="col" class="text-center">Duration</th>
+                      <th scope="col" class="text-center">Log</th>
                     </tr>
                   </thead>
                   <tbody id="results-body"></tbody>
@@ -191,6 +221,7 @@
               <button type="button" class="btn btn-outline-secondary" data-filter="nightly">Nightly</button>
               <button type="button" class="btn btn-outline-secondary" data-filter="nightly-pr">Nightly PR Test</button>
             </div>
+            <span class="text-muted small ms-2"><i class="bi bi-calendar3"></i> Last 7 days</span>
           </div>
         </div>
         <div class="card-body p-0">
@@ -208,11 +239,12 @@
   <footer class="bg-light text-center text-muted py-3 mt-5">
     <div class="container">
       <p class="mb-0">
-        Data source: the GitHub REST API for sgl-project/sglang Actions (refreshed every 2 hours). This page counts workflow jobs, not individual test cases.<br>
-        Upstream workflows:
-        <a href="https://github.com/sgl-project/sglang/actions/workflows/nightly-test-npu.yml" target="_blank" rel="noopener noreferrer">Nightly Test (NPU)</a>
-        and
-        <a href="https://github.com/sgl-project/sglang/actions/workflows/nightly-pr-test-npu.yml" target="_blank" rel="noopener noreferrer">Nightly PR Test (NPU)</a>.
+        SGLang NPU Dashboard
+        <span class="ms-3"><i class="bi bi-clock-history"></i> Job-level data from the GitHub REST API, refreshed every 2 hours</span>
+        <span class="ms-3">Workflows:
+          <a href="https://github.com/sgl-project/sglang/actions/workflows/nightly-test-npu.yml" target="_blank" rel="noopener noreferrer">Nightly Test (NPU)</a> ·
+          <a href="https://github.com/sgl-project/sglang/actions/workflows/nightly-pr-test-npu.yml" target="_blank" rel="noopener noreferrer">Nightly PR Test (NPU)</a>
+        </span>
       </p>
     </div>
   </footer>

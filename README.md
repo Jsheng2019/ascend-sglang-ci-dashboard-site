@@ -4,7 +4,7 @@ A static status page for the two NPU nightly workflows of `sgl-project/sglang` o
 
 ## Data source
 
-Data comes from the GitHub REST API (Actions endpoints of `sgl-project/sglang`). `collect.py` writes the last 30 days of runs to `data/nightly-ci.json`. The page is fully static: `site/app.js` fetches `data/nightly-ci.json` in the browser and does all filtering and calculations there.
+Data comes from the GitHub REST API (Actions endpoints of `sgl-project/sglang`). `collect.py` writes the last 30 days of runs to `data/nightly-ci.json`. The cron schedule of each workflow is read from the workflow file in the upstream repository. The page is fully static: `site/app.js` fetches `data/nightly-ci.json` in the browser and does all filtering and calculations there.
 
 ## How it works
 
@@ -21,6 +21,7 @@ export GH_TOKEN=<GitHub token with actions:read and contents:read>
 python3 collect.py --days 30
 python3 collect.py --check data/nightly-ci.json
 python3 -m unittest discover -s tests
+node --test tests/test_app.js
 ```
 
 To preview the page locally, copy the data into `site/` and serve that directory:
