@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nightly CI Health - SGLang NPU Dashboard</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+    <div class="container-fluid">
+      <a class="navbar-brand" href="#"><i class="bi bi-graph-up me-1"></i>SGLang NPU Dashboard</a>
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#main-nav" aria-controls="main-nav" aria-expanded="false" aria-label="Toggle navigation">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="main-nav">
+        <ul class="navbar-nav ms-auto">
+          <li class="nav-item">
+            <a class="nav-link active" aria-current="page" href="#"><i class="bi bi-moon-stars me-1"></i>Nightly CI</a>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </nav>
+
+  <div class="update-bar border-bottom">
+    <div class="container-fluid d-flex justify-content-end align-items-center gap-2 mb-2">
+      <small class="text-muted"><i class="bi bi-clock-history"></i> Last Updated: <span id="updated-at"></span></small>
+      <select id="timezone-select" class="form-select form-select-sm py-0" style="width: auto;" aria-label="Time zone">
+        <option value="local">Local time</option>
+        <option value="Asia/Shanghai" selected>Beijing time</option>
+        <option value="America/Los_Angeles">Pacific time</option>
+        <option value="UTC">UTC</option>
+      </select>
+    </div>
+  </div>
+
+  <main class="container-fluid py-3">
+    <div id="loading" class="text-center py-5">
+      <div class="spinner-border text-primary" role="status" aria-hidden="true"></div>
+      <p class="mt-2 mb-0 text-muted">Loading nightly CI data...</p>
+    </div>
+    <div id="load-error" class="alert alert-danger d-none" role="alert">Failed to load data</div>
+
+    <div id="content" class="d-none">
+      <header class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div>
+          <h1 class="display-6"><i class="bi bi-moon-stars"></i> Nightly CI Health</h1>
+          <p class="text-muted mb-0">Scheduled runs of the NPU nightly workflows on the main branch of sgl-project/sglang</p>
+        </div>
+        <div class="d-flex gap-2 align-items-center flex-wrap">
+          <div class="btn-group btn-group-sm" role="group" aria-label="Time window" id="window-buttons">
+            <button type="button" class="btn btn-outline-secondary" data-days="7">7d</button>
+            <button type="button" class="btn btn-outline-secondary" data-days="14">14d</button>
+            <button type="button" class="btn btn-outline-secondary active" data-days="30">30d</button>
+          </div>
+          <div class="btn-group btn-group-sm" role="group" aria-label="Upstream workflows">
+            <a class="btn btn-outline-primary" href="https://github.com/sgl-project/sglang/actions/workflows/nightly-test-npu.yml" target="_blank" rel="noopener noreferrer"><i class="bi bi-github"></i> Nightly</a>
+            <a class="btn btn-outline-primary" href="https://github.com/sgl-project/sglang/actions/workflows/nightly-pr-test-npu.yml" target="_blank" rel="noopener noreferrer"><i class="bi bi-github"></i> Nightly PR Test</a>
+          </div>
+        </div>
+      </header>
+
+      <div class="row g-4 mb-4">
+        <div class="col-lg-6">
+          <section class="card mb-3" id="overview-card">
+            <div class="card-header">
+              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <h5 class="mb-0 text-nowrap">Daily Run Overview</h5>
+                <span class="badge bg-secondary" id="overview-badge">No run selected</span>
+              </div>
+              <div class="row g-2 text-center" id="stat-cards">
+                <div class="col">
+                  <div class="border rounded p-2 bg-light h-100 text-center">
+                    <div class="text-muted small">Jobs Passed</div>
+                    <strong class="fs-4" id="stat-jobs-passed">&mdash;</strong>
+                  </div>
+                </div>
+                <div class="col">
+                  <div class="border rounded p-2 bg-light h-100 text-center">
+                    <div class="text-muted small">Failed</div>
+                    <strong class="fs-4" id="stat-failed">&mdash;</strong>
+                  </div>
+                </div>
+                <div class="col">
+                  <div class="border rounded p-2 bg-light h-100 text-center">
+                    <div class="text-muted small">Skip/Cncl</div>
+                    <strong class="fs-4" id="stat-skip-cncl">&mdash;</strong>
+                  </div>
+                </div>
+                <div class="col">
+                  <div class="border rounded p-2 bg-light h-100 text-center">
+                    <div class="text-muted small">Tests Passed</div>
+                    <strong class="fs-4" id="stat-tests-passed">&mdash;</strong>
+                  </div>
+                </div>
+                <div class="col">
+                  <div class="border rounded p-2 bg-light h-100 text-center">
+                    <div class="text-muted small">Pass Rate</div>
+                    <strong class="fs-4" id="stat-pass-rate">&mdash;</strong>
+                  </div>
+                </div>
+                <div class="col">
+                  <div class="border rounded p-2 bg-light h-100 text-center">
+                    <div class="text-muted small">Total Duration</div>
+                    <strong class="fs-4" id="stat-duration">&mdash;</strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="card-body p-0">
+              <div class="table-responsive overview-scroll">
+                <table class="table table-hover table-sm mb-0 overview-table">
+                  <thead class="table-light">
+                    <tr>
+                      <th scope="col">Date</th>
+                      <th scope="col">Workflow</th>
+                      <th scope="col" class="text-center">Jobs Passed</th>
+                      <th scope="col" class="text-center">Failed</th>
+                      <th scope="col" class="text-center" title="Jobs skipped or cancelled">Skip/Cncl</th>
+                      <th scope="col" class="text-center">Tests Passed</th>
+                      <th scope="col" class="text-center">Pass Rate</th>
+                      <th scope="col" class="text-center">Duration</th>
+                      <th scope="col" class="text-center">Run</th>
+                    </tr>
+                  </thead>
+                  <tbody id="overview-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <section class="card" id="trend-card">
+            <div class="card-header d-flex justify-content-between align-items-center py-2 flex-wrap gap-2">
+              <h6 class="mb-0">Pass Rate Trend</h6>
+              <div class="d-flex gap-2 align-items-center">
+                <div class="btn-group btn-group-sm" role="group" aria-label="Trend mode" id="trend-mode">
+                  <button type="button" class="btn btn-outline-secondary active" data-mode="rate">Pass Rate</button>
+                  <button type="button" class="btn btn-outline-secondary" data-mode="duration">Duration</button>
+                </div>
+                <span class="text-muted small" id="trend-window"><i class="bi bi-calendar3"></i> Last 30 days</span>
+              </div>
+            </div>
+            <div class="card-body py-2">
+              <div class="chart-container">
+                <canvas id="trend-chart" role="img" aria-label="Pass rate trend chart"></canvas>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="col-lg-6 results-col">
+          <section class="card h-100" id="results-card">
+            <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <h5 class="mb-0">Test Results</h5>
+              <span class="badge text-bg-secondary" id="results-badge">Select a run</span>
+            </div>
+            <div class="card-body">
+              <p class="text-muted small mb-0" id="results-empty">Select a run in the Daily Run Overview to see its jobs.</p>
+              <div class="table-responsive results-scroll d-none" id="results-wrapper">
+                <table class="table table-sm table-hover align-middle mb-0 results-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Job Name</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Duration</th>
+                      <th scope="col">Log</th>
+                    </tr>
+                  </thead>
+                  <tbody id="results-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <section class="card mb-4" id="matrix-card">
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <h5 class="mb-0"><i class="bi bi-table"></i> Job Status Matrix</h5>
+          <div class="d-flex gap-2 align-items-center flex-wrap">
+            <div class="form-check form-switch mb-0">
+              <input class="form-check-input" type="checkbox" role="switch" id="show-passing-jobs" checked>
+              <label class="form-check-label small" for="show-passing-jobs">Show passing jobs</label>
+            </div>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Workflow filter" id="matrix-filter">
+              <button type="button" class="btn btn-outline-secondary active" data-filter="all">All</button>
+              <button type="button" class="btn btn-outline-secondary" data-filter="nightly">Nightly</button>
+              <button type="button" class="btn btn-outline-secondary" data-filter="nightly-pr">Nightly PR Test</button>
+            </div>
+          </div>
+        </div>
+        <div class="card-body p-0">
+          <div class="table-responsive matrix-scroll">
+            <table class="table table-sm table-striped mb-0 small matrix-table">
+              <thead id="matrix-head" class="table-light"></thead>
+              <tbody id="matrix-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="bg-light text-center text-muted py-3 mt-5">
+    <div class="container">
+      <p class="mb-0">
+        Data source: the GitHub REST API for sgl-project/sglang Actions (refreshed every 2 hours). This page counts workflow jobs, not individual test cases.<br>
+        Upstream workflows:
+        <a href="https://github.com/sgl-project/sglang/actions/workflows/nightly-test-npu.yml" target="_blank" rel="noopener noreferrer">Nightly Test (NPU)</a>
+        and
+        <a href="https://github.com/sgl-project/sglang/actions/workflows/nightly-pr-test-npu.yml" target="_blank" rel="noopener noreferrer">Nightly PR Test (NPU)</a>.
+      </p>
+    </div>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
