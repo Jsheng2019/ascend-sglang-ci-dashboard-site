@@ -13,11 +13,12 @@ const STAT_IDS = [
 ];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const ZONE_LABELS = {
-  local: "Local time",
-  "Asia/Shanghai": "Beijing time",
-  "America/Los_Angeles": "Pacific time",
-  UTC: "UTC",
+const TIME_ZONE_KEY = "npu-dashboard-time-zone";
+const GITHUB_STATUS_COLORS = {
+  none: "#5cd97b",
+  minor: "#ffd43b",
+  major: "#ff922b",
+  critical: "#ff6b6b",
 };
 const RESULTS_ORDER = { failure: 0, cancelled: 1, success: 2, skipped: 3 };
 const SEVERITY = { failure: 5, cancelled: 4, running: 3, success: 2, skipped: 1, unknown: 0 };
@@ -40,7 +41,7 @@ const STATUS_BADGES = {
 const state = {
   data: null,
   windowDays: 30,
-  timeZone: "Asia/Shanghai",
+  timeZone: "local",
   selected: null,
   trendMode: "rate",
   matrixWorkflow: "all",
@@ -72,18 +73,8 @@ function dateKeyInZone(date, zoneOption) {
   return `${value("year")}-${value("month")}-${value("day")}`;
 }
 
-function formatDateTime(date, zoneOption) {
-  const parts = formatterFor(zoneOption, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const value = (type) => parts.find((part) => part.type === type).value;
-  return `${value("year")}/${value("month")}/${value("day")} ${value("hour")}:${value("minute")}:${value("second")}`;
+function formatStamp(date, zoneOption) {
+  return date.toLocaleString(undefined, { timeZone: zoneOf(zoneOption), timeZoneName: "short" });
 }
 
 function dateParts(dateKey) {
@@ -421,21 +412,21 @@ function runIcon(run) {
 
 function durationCellHtml(run, medianValue, zoneOption) {
   const text = formatDuration(runDurationSeconds(run));
-  const start = runStart(run);
+  const started = formatStamp(runStart(run), zoneOption);
   if (run.status !== "completed") {
-    const title = `Total duration ${text}, started ${formatDateTime(start, zoneOption)}, still running as of the last refresh`;
-    return `<td class="text-center duration-cell" title="${escapeHtml(title)}"><span class="text-primary">${escapeHtml(text)} <i class="bi bi-hourglass-split"></i></span></td>`;
+    const title = `Total duration ${text}\nStarted ${started}\nStill running as of the last refresh`;
+    return `<td class="text-center duration-cell text-primary" title="${escapeHtml(title)}">${escapeHtml(text)} <i class="bi bi-hourglass-split"></i></td>`;
   }
   const end = runEndDate(run);
-  let title = `Total duration ${text}, started ${formatDateTime(start, zoneOption)}, finished ${end ? formatDateTime(end, zoneOption) : "—"}`;
+  let title = `Total duration ${text}\nStarted ${started}\nFinished ${end ? formatStamp(end, zoneOption) : "—"}`;
   let className = "text-muted";
   let icon = "";
   if (medianValue != null && medianValue > 0 && run.duration_seconds != null && run.duration_seconds >= medianValue * 1.5) {
-    className += " fw-semibold";
+    className = "text-warning-emphasis fw-semibold";
     icon = ' <i class="bi bi-clock-history"></i>';
-    title += `, ${(run.duration_seconds / medianValue).toFixed(1)}× the median of this window`;
+    title += `\n${(run.duration_seconds / medianValue).toFixed(1)}× the ${formatDuration(medianValue)} median of this window`;
   }
-  return `<td class="text-center duration-cell" title="${escapeHtml(title)}"><span class="${className}">${escapeHtml(text)}${icon}</span></td>`;
+  return `<td class="text-center duration-cell ${className}" title="${escapeHtml(title)}">${escapeHtml(text)}${icon}</td>`;
 }
 
 function runCellHtml(group) {
@@ -449,7 +440,7 @@ function runCellHtml(group) {
     });
     html += `<div class="run-others small" title="Other runs on this date">${others.join("  ")}</div>`;
   }
-  return `<td class="text-center text-nowrap">${html}</td>`;
+  return `<td class="text-center">${html}</td>`;
 }
 
 function renderUpdatedAt() {
@@ -459,8 +450,40 @@ function renderUpdatedAt() {
     element.textContent = "Updated time unavailable";
     return;
   }
-  const label = ZONE_LABELS[state.timeZone] || state.timeZone;
-  element.textContent = `${formatDateTime(generated, state.timeZone)} (${label})`;
+  element.textContent = formatStamp(generated, state.timeZone);
+}
+
+function restoreTimeZone() {
+  const select = document.getElementById("timezone-select");
+  const localName = new Intl.DateTimeFormat("en-US", { timeZoneName: "short" })
+    .formatToParts(new Date())
+    .find((part) => part.type === "timeZoneName")?.value;
+  if (localName) select.querySelector('option[value="local"]').textContent = `Local time (${localName})`;
+  let saved = null;
+  try {
+    saved = localStorage.getItem(TIME_ZONE_KEY);
+  } catch (error) {
+    saved = null;
+  }
+  if (saved && [...select.options].some((option) => option.value === saved)) {
+    state.timeZone = saved;
+    select.value = saved;
+  }
+}
+
+async function loadGitHubStatus() {
+  const dot = document.getElementById("github-status-dot");
+  try {
+    const response = await fetch("https://www.githubstatus.com/api/v2/status.json");
+    if (!response.ok) return;
+    const status = (await response.json()).status || {};
+    const color = GITHUB_STATUS_COLORS[status.indicator];
+    if (!color) return;
+    dot.style.color = color;
+    dot.classList.remove("d-none");
+  } catch (error) {
+    // The GitHub Status link still works; a failed check says nothing about GitHub itself.
+  }
 }
 
 function renderOverviewBadge(row) {
@@ -502,28 +525,27 @@ function renderStats(row) {
       : '<span class="text-muted">—</span>',
     ""
   );
-  setStatHtml("stat-failed", `<span class="text-danger">${failure}</span>`, "");
+  setStatHtml("stat-failed", String(failure), "text-danger");
   setStatHtml(
     "stat-skip-cncl",
-    skipped > 0 ? `<span class="text-secondary">${skipped}</span>` : '<span class="text-muted">—</span>',
-    ""
+    skipped > 0 ? String(skipped) : "—",
+    skipped > 0 ? "text-secondary" : "text-muted"
   );
-  setStatHtml("stat-tests-passed", '<span class="text-muted">—</span>', "");
+  setStatHtml("stat-tests-passed", "—", "text-muted");
   setStatHtml(
     "stat-pass-rate",
-    denom > 0 ? `<span class="${rate.className}">${rate.text}</span>` : '<span class="text-muted">—</span>',
-    "",
+    denom > 0 ? rate.text : "—",
+    denom > 0 ? rate.className : "text-muted",
     denom > 0 ? `${success}/${denom} jobs passed` : null
   );
   const start = runStart(run);
-  let durationTitle;
-  if (run.status !== "completed") {
-    durationTitle = `Started ${formatDateTime(start, state.timeZone)}, still running as of the last refresh`;
-  } else {
-    const end = runEndDate(run);
-    durationTitle = `Started ${formatDateTime(start, state.timeZone)}, finished ${end ? formatDateTime(end, state.timeZone) : "—"}`;
-  }
-  setStatHtml("stat-duration", escapeHtml(formatDuration(runDurationSeconds(run))), "", durationTitle);
+  const end = runEndDate(run);
+  const durationTitle =
+    run.status !== "completed"
+      ? `Started ${formatStamp(start, state.timeZone)} Still running as of the last refresh`
+      : `Started ${formatStamp(start, state.timeZone)} Finished ${end ? formatStamp(end, state.timeZone) : "—"}`;
+  setStatHtml("stat-duration", formatDuration(runDurationSeconds(run)), "");
+  document.getElementById("stat-duration").parentElement.title = durationTitle;
 }
 
 function overviewRowHtml(group, date, rowspan, medians) {
@@ -544,10 +566,9 @@ function overviewRowHtml(group, date, rowspan, medians) {
     );
   }
   const scheduleText = formatSchedule(workflow.schedule, state.timeZone);
-  const infoIcon = scheduleText
-    ? ` <i class="bi bi-info-circle text-muted" title="${escapeHtml(`Schedule: ${scheduleText}`)}"></i>`
-    : "";
-  cells.push(`<td class="overview-workflow">${escapeHtml(workflow.name)}${infoIcon}</td>`);
+  const infoIcon = scheduleText ? ' <i class="bi bi-info-circle text-muted"></i>' : "";
+  const workflowTitle = scheduleText ? ` title="${escapeHtml(`Schedule: ${scheduleText}.`)}"` : "";
+  cells.push(`<td class="overview-workflow"${workflowTitle}>${escapeHtml(workflow.name)}${infoIcon}</td>`);
   if (!Array.isArray(run.jobs)) {
     cells.push('<td colspan="3" class="text-center text-muted small">Job details unavailable</td>');
   } else {
@@ -562,14 +583,16 @@ function overviewRowHtml(group, date, rowspan, medians) {
     );
   }
   cells.push('<td class="text-center"><span class="text-muted">—</span></td>');
-  const runningBadge = `<span class="badge status-badge ${STATUS_BADGES.running.className}">${STATUS_BADGES.running.label}</span>`;
   if (run.status !== "completed") {
-    cells.push(`<td class="text-center">${runningBadge}</td>`);
+    const badge = STATUS_BADGES.running;
+    cells.push(
+      `<td class="text-center" title="${success}/${denom} jobs passed"><strong class=""><span class="badge status-badge ${badge.className}">${badge.label}</span></strong></td>`
+    );
   } else if (denom === 0) {
     cells.push('<td class="text-center"><span class="text-muted">—</span></td>');
   } else {
     cells.push(
-      `<td class="text-center"><strong class="${rate.className}" title="${success}/${denom} jobs passed">${rate.text}</strong></td>`
+      `<td class="text-center" title="${success}/${denom} jobs passed"><strong class="${rate.className}">${rate.text}</strong></td>`
     );
   }
   cells.push(durationCellHtml(run, medians.get(workflow.file), state.timeZone));
@@ -612,16 +635,16 @@ function jobRowHtml(job, prefix) {
   const labels = (job.runner_labels || []).join(", ") || job.runner_name || "";
   const duration =
     job.status !== "completed"
-      ? `<span class="text-primary text-nowrap"><i class="bi bi-hourglass-split me-1"></i>${formatDuration(job.duration_seconds)}</span>`
+      ? `<span class="text-primary"><i class="bi bi-hourglass-split me-1"></i>${formatDuration(job.duration_seconds)}</span>`
       : formatDuration(job.duration_seconds);
   const log = job.html_url
-    ? `<a href="${escapeHtml(job.html_url)}" target="_blank" rel="noopener noreferrer" class="log-link" title="Open job log on GitHub" aria-label="Open job log on GitHub"><i class="bi bi-box-arrow-up-right"></i></a>`
+    ? `<a href="${escapeHtml(job.html_url)}" target="_blank" rel="noopener noreferrer" class="log-link" title="View log" aria-label="View log"><i class="bi bi-box-arrow-up-right"></i></a>`
     : "—";
   const rowClass = category === "failure" ? ' class="row-failed"' : "";
   return `<tr${rowClass}>
-    <td class="job-name">${jobLabelHtml(job.name || "", prefix, labels)}</td>
+    <td>${jobLabelHtml(job.name || "", prefix, labels)}</td>
     <td><span class="badge status-badge ${badge.className}">${badge.label}</span></td>
-    <td class="text-nowrap">${duration}</td>
+    <td>${duration}</td>
     <td>${log}</td>
   </tr>`;
 }
@@ -633,7 +656,6 @@ function renderTestResults(row) {
   const body = document.getElementById("results-body");
   if (!row) {
     badge.textContent = "Select a run";
-    empty.textContent = "Select a run in the Daily Run Overview to see its jobs.";
     empty.classList.remove("d-none");
     wrapper.classList.add("d-none");
     body.innerHTML = "";
@@ -947,6 +969,11 @@ function selectRun(workflowFile, runId) {
 function bindEvents() {
   document.getElementById("timezone-select").addEventListener("change", (event) => {
     state.timeZone = event.target.value;
+    try {
+      localStorage.setItem(TIME_ZONE_KEY, state.timeZone);
+    } catch (error) {
+      // The choice still applies to this visit when storage is unavailable.
+    }
     renderAll();
   });
 
@@ -1023,8 +1050,10 @@ async function loadData() {
 }
 
 function init() {
+  restoreTimeZone();
   applyTheme();
   bindEvents();
+  loadGitHubStatus();
   loadData();
 }
 
