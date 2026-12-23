@@ -10,10 +10,12 @@ Only runs triggered by a schedule or by hand are collected. Runs triggered by pu
 
 ## Test counts
 
-The Tests Passed column counts test files, taken from each job's `Test Summary` log line. Every test job has a step named `Run test`. For a completed run the collector downloads one archive with all job logs (one API call) and reads these lines:
+The Tests Passed column counts test files, taken from each job's `Test Summary` log line. For a completed run the collector downloads one archive with all job logs (one API call) and reads these lines:
 
 - `Test Summary: 29/29 passed`
 - `Test Summary: total 11, passed 11, failed 0`
+
+A job whose log has no such line counts as one test when it has a testing step (named `Run test`, `Run NPU unit tests` or similar). Jobs without one, such as image builds, count as nothing, and so do skipped and cancelled jobs.
 
 The counts of a finished run never change, so each collection first reads the previously published data file and reuses the counts it already holds. Only runs that finished since the previous collection are downloaded again. When the previous file cannot be read, every finished run is downloaded again and the result is the same.
 
