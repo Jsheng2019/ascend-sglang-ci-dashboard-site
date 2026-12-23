@@ -90,13 +90,15 @@
             </div>
             <div class="d-flex gap-2 align-items-center">
               <div class="btn-group btn-group-sm" role="group" aria-label="Time window" id="window-buttons">
-                <button type="button" class="btn btn-outline-secondary" data-days="7">7d</button>
+                <button type="button" class="btn btn-outline-secondary active" data-days="7">7d</button>
                 <button type="button" class="btn btn-outline-secondary" data-days="14">14d</button>
-                <button type="button" class="btn btn-outline-secondary active" data-days="30">30d</button>
+                <button type="button" class="btn btn-outline-secondary" data-days="30">30d</button>
               </div>
               <div class="btn-group btn-group-sm" role="group" aria-label="Upstream workflows">
                 <a class="btn btn-outline-info" href="https://github.com/sgl-project/sglang/actions/workflows/nightly-pr-test-npu.yml" target="_blank" rel="noopener noreferrer"><i class="bi bi-github"></i> Nightly PR Test</a>
                 <a class="btn btn-outline-primary" href="https://github.com/sgl-project/sglang/actions/workflows/nightly-test-npu.yml" target="_blank" rel="noopener noreferrer"><i class="bi bi-github"></i> Nightly</a>
+                <a class="btn btn-outline-info" href="https://github.com/sgl-project/sglang/actions/workflows/coverage-collection-npu.yml" target="_blank" rel="noopener noreferrer"><i class="bi bi-github"></i> Coverage</a>
+                <a class="btn btn-outline-primary" href="https://github.com/sgl-project/sglang/actions/workflows/release-docker-npu-nightly.yml" target="_blank" rel="noopener noreferrer"><i class="bi bi-github"></i> Docker Images</a>
               </div>
             </div>
           </div>
@@ -180,7 +182,7 @@
                   <button type="button" class="btn btn-outline-secondary active" data-mode="rate">Pass Rate</button>
                   <button type="button" class="btn btn-outline-secondary" data-mode="duration">Duration</button>
                 </div>
-                <span class="text-muted small" id="trend-window"><i class="bi bi-calendar3"></i> Last 30 days</span>
+                <span class="text-muted small" id="trend-window"><i class="bi bi-calendar3"></i> Last 7 days</span>
               </div>
             </div>
             <div class="card-body py-2">
@@ -230,8 +232,6 @@
             </div>
             <div class="btn-group btn-group-sm" role="group" aria-label="Workflow filter" id="matrix-filter">
               <button type="button" class="btn btn-outline-secondary active" data-filter="all">All</button>
-              <button type="button" class="btn btn-outline-secondary" data-filter="nightly">Nightly</button>
-              <button type="button" class="btn btn-outline-secondary" data-filter="nightly-pr">Nightly PR Test</button>
             </div>
             <span class="text-muted small ms-2"><i class="bi bi-calendar3"></i> Last 7 days</span>
           </div>
@@ -252,10 +252,12 @@
     <div class="container">
       <p class="mb-0">
         SGLang NPU Dashboard
-        <span class="ms-3"><i class="bi bi-clock-history"></i> Job-level data from the GitHub REST API, refreshed every 2 hours</span>
+        <span class="ms-3"><i class="bi bi-clock-history"></i> Job and test data from the GitHub REST API, refreshed every 2 hours</span>
         <span class="ms-3">Workflows:
           <a href="https://github.com/sgl-project/sglang/actions/workflows/nightly-test-npu.yml" target="_blank" rel="noopener noreferrer">Nightly Test (NPU)</a> ·
-          <a href="https://github.com/sgl-project/sglang/actions/workflows/nightly-pr-test-npu.yml" target="_blank" rel="noopener noreferrer">Nightly PR Test (NPU)</a>
+          <a href="https://github.com/sgl-project/sglang/actions/workflows/nightly-pr-test-npu.yml" target="_blank" rel="noopener noreferrer">Nightly PR Test (NPU)</a> ·
+          <a href="https://github.com/sgl-project/sglang/actions/workflows/coverage-collection-npu.yml" target="_blank" rel="noopener noreferrer">Coverage Collection (NPU)</a> ·
+          <a href="https://github.com/sgl-project/sglang/actions/workflows/release-docker-npu-nightly.yml" target="_blank" rel="noopener noreferrer">Release Docker Images Nightly (NPU)</a>
         </span>
       </p>
     </div>

@@ -1,8 +1,14 @@
 "use strict";
 
-const NIGHTLY_FILE = "nightly-test-npu.yml";
-const NIGHTLY_PR_FILE = "nightly-pr-test-npu.yml";
 const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_WINDOW_DAYS = 7;
+const FALLBACK_SERIES_COLOR = "#6c757d";
+const WORKFLOW_COLOR_VARS = {
+  "nightly-test-npu.yml": "--chart-wf-nightly-test",
+  "nightly-pr-test-npu.yml": "--chart-wf-nightly-pr-test",
+  "coverage-collection-npu.yml": "--chart-wf-coverage-collection",
+  "release-docker-npu-nightly.yml": "--chart-wf-release-docker-nightly",
+};
 const STAT_IDS = [
   "stat-jobs-passed",
   "stat-failed",
@@ -40,7 +46,7 @@ const STATUS_BADGES = {
 
 const state = {
   data: null,
-  windowDays: 30,
+  windowDays: DEFAULT_WINDOW_DAYS,
   timeZone: "local",
   selected: null,
   trendMode: "rate",
@@ -52,6 +58,7 @@ const state = {
 const formatterCache = new Map();
 
 function cssVar(name) {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return "";
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
@@ -153,14 +160,9 @@ function matrixRows() {
   return rowsSince(new Date(generated.getTime() - 7 * DAY_MS));
 }
 
-function isNightlyPr(workflow) {
-  return workflow.file === NIGHTLY_PR_FILE || /pr/i.test(workflow.file || "");
-}
-
-function workflowOrder(workflow) {
-  if (workflow.file === NIGHTLY_FILE) return 0;
-  if (workflow.file === NIGHTLY_PR_FILE) return 1;
-  return 2;
+function workflowIndex(workflow, workflows) {
+  const index = workflows.findIndex((item) => item.file === workflow.file);
+  return index === -1 ? workflows.length : index;
 }
 
 function hasJobDetails(run) {
@@ -196,7 +198,8 @@ function splitPrimaryRun(runs) {
   return { primary, secondary: ordered.filter((run) => run !== primary) };
 }
 
-function groupOverviewRows(rows) {
+function groupOverviewRows(rows, workflows) {
+  const workflowList = workflows || state.data?.workflows || [];
   const groups = new Map();
   for (const row of rows) {
     const key = `${row.dateKey}|${row.workflow.file}`;
@@ -220,7 +223,7 @@ function groupOverviewRows(rows) {
   }
   return result.sort((a, b) => {
     if (a.dateKey !== b.dateKey) return a.dateKey < b.dateKey ? 1 : -1;
-    const order = workflowOrder(a.workflow) - workflowOrder(b.workflow);
+    const order = workflowIndex(a.workflow, workflowList) - workflowIndex(b.workflow, workflowList);
     if (order !== 0) return order;
     const aStart = a.primary ? a.primary.start.getTime() : 0;
     const bStart = b.primary ? b.primary.start.getTime() : 0;
@@ -235,6 +238,28 @@ function passStats(summary) {
   return { success, failure, denom: success + failure };
 }
 
+function runTests(run) {
+  const jobs = Array.isArray(run?.jobs) ? run.jobs : [];
+  let testsPassed = 0;
+  let testsTotal = 0;
+  for (const job of jobs) {
+    if (!["success", "failure", "timed_out"].includes(job.conclusion)) continue;
+    // A job without a Test Summary counts as one test, as on the server.
+    testsPassed +=
+      job.tests_total != null ? job.tests_passed || 0 : job.conclusion === "success" ? 1 : 0;
+    testsTotal += job.tests_total != null ? job.tests_total : 1;
+  }
+  const counted = jobs.some((job) => job.tests_total != null);
+  return counted ? { passed: testsPassed, total: testsTotal } : null;
+}
+
+function passRateStats(run) {
+  const tests = runTests(run);
+  if (tests && tests.total > 0) return { passed: tests.passed, total: tests.total, unit: "tests" };
+  const stats = passStats(run?.summary);
+  return { passed: stats.success, total: stats.denom, unit: "jobs" };
+}
+
 function rateTextClass(percent) {
   if (percent > 90) return "text-success";
   if (percent >= 70) return "text-warning-emphasis";
@@ -247,11 +272,16 @@ function rateColor(percent) {
   return cssVar("--color-danger") || "#dc3545";
 }
 
-function passRateText(summary) {
-  const { success, denom } = passStats(summary);
-  if (denom === 0) return { text: "—", className: "text-muted" };
-  const percent = Math.round((success / denom) * 100);
-  return { text: `${percent}%`, className: rateTextClass(percent) };
+function passRateText(run) {
+  const stats = passRateStats(run);
+  if (stats.total === 0) return { text: "—", className: "text-muted", title: null, stats };
+  const percent = Math.round((stats.passed / stats.total) * 100);
+  return {
+    text: `${percent}%`,
+    className: rateTextClass(percent),
+    title: `${stats.passed}/${stats.total} ${stats.unit} passed`,
+    stats,
+  };
 }
 
 function median(values) {
@@ -341,9 +371,16 @@ function parseCronNumber(value, max) {
 function formatSchedule(crons, zoneOption) {
   if (!Array.isArray(crons) || crons.length === 0) return null;
   const times = [];
+  let cadence = "daily";
   for (const cron of crons) {
     const fields = String(cron ?? "").trim().split(/\s+/);
-    if (fields.length !== 5 || fields[2] !== "*" || fields[3] !== "*" || fields[4] !== "*") return null;
+    if (fields.length !== 5 || fields[3] !== "*" || fields[4] !== "*") return null;
+    const step = /^\*\/(\d{1,2})$/.exec(fields[2]);
+    if (step) {
+      const days = Number(step[1]);
+      if (days < 1 || days > 31) return null;
+      cadence = days === 1 ? "daily" : `every ${days} days`;
+    } else if (fields[2] !== "*") return null;
     const minute = parseCronNumber(fields[0], 59);
     if (minute === null) return null;
     const hours = fields[1].split(",").map((part) => parseCronNumber(part, 23));
@@ -365,7 +402,7 @@ function formatSchedule(crons, zoneOption) {
   })
     .formatToParts(new Date())
     .find((part) => part.type === "timeZoneName").value;
-  return `${formatted.join(" & ")} ${zoneName} daily`;
+  return `${formatted.join(" & ")} ${zoneName} ${cadence}`;
 }
 
 function jobCategory(job) {
@@ -517,7 +554,9 @@ function renderStats(row) {
   const summary = run.summary || {};
   const { success, failure, denom } = passStats(summary);
   const skipped = (summary.cancelled || 0) + (summary.skipped || 0);
-  const rate = passRateText(summary);
+  const rate = passRateText(run);
+  const tests = runTests(run);
+  const testsCounted = tests && tests.total > 0;
   setStatHtml(
     "stat-jobs-passed",
     denom > 0
@@ -531,12 +570,18 @@ function renderStats(row) {
     skipped > 0 ? String(skipped) : "—",
     skipped > 0 ? "text-secondary" : "text-muted"
   );
-  setStatHtml("stat-tests-passed", "—", "text-muted");
+  setStatHtml(
+    "stat-tests-passed",
+    testsCounted
+      ? `<span class="text-success">${tests.passed}</span><span class="text-muted fs-6">/${tests.total}</span>`
+      : "—",
+    ""
+  );
   setStatHtml(
     "stat-pass-rate",
-    denom > 0 ? rate.text : "—",
-    denom > 0 ? rate.className : "text-muted",
-    denom > 0 ? `${success}/${denom} jobs passed` : null
+    run.status !== "completed" ? "running" : rate.stats.total > 0 ? rate.text : "—",
+    run.status !== "completed" ? "text-warning" : rate.stats.total > 0 ? rate.className : "text-muted",
+    rate.stats.total > 0 ? rate.title : null
   );
   const start = runStart(run);
   const end = runEndDate(run);
@@ -554,7 +599,9 @@ function overviewRowHtml(group, date, rowspan, medians) {
   const summary = run.summary || {};
   const { success, failure, denom } = passStats(summary);
   const skipped = (summary.cancelled || 0) + (summary.skipped || 0);
-  const rate = passRateText(summary);
+  const rate = passRateText(run);
+  const tests = runTests(run);
+  const rateTitle = `${rate.stats.passed}/${rate.stats.total} ${rate.stats.unit} passed`;
   const selected =
     state.selected &&
     state.selected.workflowFile === workflow.file &&
@@ -582,17 +629,23 @@ function overviewRowHtml(group, date, rowspan, medians) {
       `<td class="text-center">${skipped > 0 ? `<span class="text-muted">${skipped}</span>` : '<span class="text-muted">—</span>'}</td>`
     );
   }
-  cells.push('<td class="text-center"><span class="text-muted">—</span></td>');
+  cells.push(
+    `<td class="text-center">${
+      tests && tests.total > 0
+        ? `<span class="text-success">${tests.passed}</span>/<span class="text-muted">${tests.total}</span>`
+        : '<span class="text-muted">—</span>'
+    }</td>`
+  );
   if (run.status !== "completed") {
     const badge = STATUS_BADGES.running;
     cells.push(
-      `<td class="text-center" title="${success}/${denom} jobs passed"><strong class=""><span class="badge status-badge ${badge.className}">${badge.label}</span></strong></td>`
+      `<td class="text-center" title="${rateTitle}"><strong class=""><span class="badge status-badge ${badge.className}">${badge.label}</span></strong></td>`
     );
-  } else if (denom === 0) {
+  } else if (rate.stats.total === 0) {
     cells.push('<td class="text-center"><span class="text-muted">—</span></td>');
   } else {
     cells.push(
-      `<td class="text-center" title="${success}/${denom} jobs passed"><strong class="${rate.className}">${rate.text}</strong></td>`
+      `<td class="text-center" title="${rateTitle}"><strong class="${rate.className}">${rate.text}</strong></td>`
     );
   }
   cells.push(durationCellHtml(run, medians.get(workflow.file), state.timeZone));
@@ -689,14 +742,14 @@ function trendValue(workflow, dateKey, rows) {
   );
   if (dayRows.length === 0) return null;
   if (state.trendMode === "rate") {
-    let success = 0;
-    let denom = 0;
+    let passed = 0;
+    let total = 0;
     for (const row of dayRows) {
-      const stats = passStats(row.run.summary);
-      success += stats.success;
-      denom += stats.denom;
+      const stats = passRateStats(row.run);
+      passed += stats.passed;
+      total += stats.total;
     }
-    return denom === 0 ? null : Math.round((success / denom) * 1000) / 10;
+    return total === 0 ? null : Math.round((passed / total) * 1000) / 10;
   }
   let seconds = 0;
   let found = false;
@@ -709,9 +762,9 @@ function trendValue(workflow, dateKey, rows) {
   return found ? Math.round((seconds / 3600) * 100) / 100 : null;
 }
 
-function seriesColor(index) {
-  const names = ["--chart-series-1", "--chart-series-2"];
-  return cssVar(names[index % names.length]) || "#0d6efd";
+function workflowColor(workflow) {
+  const name = workflow ? WORKFLOW_COLOR_VARS[workflow.file] : undefined;
+  return (name && cssVar(name)) || FALLBACK_SERIES_COLOR;
 }
 
 function renderTrend(rows) {
@@ -720,8 +773,8 @@ function renderTrend(rows) {
   const dates = trendDates(rows);
   const labels = dates.map((key) => dateParts(key).main);
   const isRate = state.trendMode === "rate";
-  const datasets = state.data.workflows.map((workflow, index) => {
-    const color = seriesColor(index);
+  const datasets = state.data.workflows.map((workflow) => {
+    const color = workflowColor(workflow);
     const dataset = {
       label: workflow.name,
       data: dates.map((key) => trendValue(workflow, key, rows)),
@@ -758,7 +811,11 @@ function renderTrend(rows) {
             generateLabels: (chart) =>
               Chart.defaults.plugins.legend.labels
                 .generateLabels(chart)
-                .map((item) => ({ ...item, fillStyle: seriesColor(item.datasetIndex) })),
+                .map((item) => ({
+                  ...item,
+                  fillStyle:
+                    chart.data.datasets[item.datasetIndex]?.borderColor || FALLBACK_SERIES_COLOR,
+                })),
           },
         },
         tooltip: {
@@ -796,11 +853,39 @@ function renderTrend(rows) {
   state.chart = new Chart(document.getElementById("trend-chart"), config);
 }
 
+function matrixFilters(workflows) {
+  return [
+    { value: "all", label: "All" },
+    ...(workflows || []).map((workflow) => ({
+      value: workflow.file,
+      label: workflow.label || workflow.name || workflow.file,
+    })),
+  ];
+}
+
+function matrixFilterValue(workflows, selected) {
+  if (selected === "all") return "all";
+  return (workflows || []).some((workflow) => workflow.file === selected) ? selected : "all";
+}
+
+function renderMatrixFilter() {
+  const container = document.getElementById("matrix-filter");
+  if (!container) return;
+  const workflows = state.data?.workflows || [];
+  state.matrixWorkflow = matrixFilterValue(workflows, state.matrixWorkflow);
+  container.innerHTML = matrixFilters(workflows)
+    .map(({ value, label }) => {
+      const active = value === state.matrixWorkflow ? " active" : "";
+      return `<button type="button" class="btn btn-outline-secondary${active}" data-filter="${escapeHtml(value)}">${escapeHtml(label)}</button>`;
+    })
+    .join("");
+}
+
 function matrixWorkflows() {
-  const workflows = state.data.workflows;
-  if (state.matrixWorkflow === "nightly") return workflows.filter((workflow) => !isNightlyPr(workflow));
-  if (state.matrixWorkflow === "nightly-pr") return workflows.filter((workflow) => isNightlyPr(workflow));
-  return workflows.slice();
+  const workflows = state.data?.workflows || [];
+  state.matrixWorkflow = matrixFilterValue(workflows, state.matrixWorkflow);
+  if (state.matrixWorkflow === "all") return workflows.slice();
+  return workflows.filter((workflow) => workflow.file === state.matrixWorkflow);
 }
 
 function jobLabel(name, prefix) {
@@ -946,6 +1031,7 @@ function renderAll() {
   renderStats(selectedRow);
   renderOverview(rows);
   renderTestResults(selectedRow);
+  renderMatrixFilter();
   renderMatrix();
   renderTrend(rows);
 }
@@ -1071,5 +1157,12 @@ if (typeof module !== "undefined" && module.exports) {
     groupOverviewRows,
     dateCellParts,
     jobLabel,
+    runTests,
+    passRateStats,
+    passRateText,
+    matrixFilters,
+    matrixFilterValue,
+    workflowColor,
+    DEFAULT_WINDOW_DAYS,
   };
 }

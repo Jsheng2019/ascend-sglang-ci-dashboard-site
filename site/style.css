@@ -22,8 +22,10 @@
   --row-failed-bg: #fff5f5;
   --row-stripe-bg: #f2f2f2;
 
-  --chart-series-1: #0d6efd;
-  --chart-series-2: #6f42c1;
+  --chart-wf-nightly-test: #6f42c1;
+  --chart-wf-nightly-pr-test: #fd7e14;
+  --chart-wf-coverage-collection: #0d6efd;
+  --chart-wf-release-docker-nightly: #d63384;
 }
 
 [data-bs-theme="dark"] {
