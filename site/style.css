@@ -39,7 +39,7 @@
 }
 
 [data-bs-theme="dark"] #results-badge {
-  color: #e0e0e0;
+  --bs-dark-rgb: 224, 224, 224;
 }
 
 [data-bs-theme="dark"] .table-light {
